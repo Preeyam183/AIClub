@@ -1,6 +1,8 @@
 # RentCheck
 
-A straightforward apartment marketplace for leases, subleases, and rentals. React + TypeScript + Vite, with Supabase for authentication, database, and listing photos. No AI services or AI features.
+RentCheck is an apartment marketplace for leases, subleases, and rentals. The current marketplace uses React, TypeScript, and Vite, with Supabase for authentication, database, and listing photos.
+
+A separate one-room 3D tour pilot is in development. The pilot will let a landlord upload a short walkthrough, preview the generated scene, and publish it on the listing for renters to explore. See the [3D tour architecture on the CV pipeline branch](https://github.com/Preeyam183/AIClub/blob/cv-pipeline/docs/3D_TOUR_ARCHITECTURE.md) for the design and acceptance criteria.
 
 ## Run locally
 
