@@ -24,6 +24,10 @@ The workflow ran on Apple Silicon with Docker Desktop and Supabase CLI 3.1.0. Th
 
 Two incompatibilities in the first local run were fixed and rechecked. Supabase returned a legacy HTTP 400 response with `NoSuchKey` for missing objects, so the API now normalizes that response before rejecting incomplete uploads (`1fdfb75`). Signed TUS traffic also needed the `/sign` upload route (`0647a9c`).
 
+## Browser integration
+
+A separate headless Chrome run used the frontend at `ebde887`, backend at `0647a9c`, and the same disposable Supabase stack. The owner signed in through Supabase Auth and uploaded a generated MP4 through signed TUS in the listing editor. The browser observed the stub worker reach ready, rendered the owner preview, and published the tour. A signed-out browser rendered the signed GLB alongside the listing photos. Unpublishing made the public endpoint return 404. This used a temporary browser harness and the bundled model.
+
 ## Open acceptance checks
 
 - Build and run the real dense reconstruction worker on Linux/NVIDIA. Run the frozen pipeline against the held-out corpus and record registration, reprojection error, runtime, artifact size, and visual coverage.
