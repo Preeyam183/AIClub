@@ -9,3 +9,127 @@
 @media(max-width:600px){.hero-section{grid-template-columns:1fr;gap:25px;padding-top:32px;padding-bottom:26px}.hero-copy h1{font-size:60px;margin-block:16px;line-height:1.04}.hero-section .eyebrow{font-size:8px;letter-spacing:1.3px}.hero-description{font-size:12px;max-width:310px}.hero-copy .text-link{font-size:11px;margin-top:18px}.hero-visual{height:225px;width:100%;margin-top:0;padding-bottom:15px;padding-right:9px}.hero-photo{border-radius:55px 9px 9px 9px;object-position:center 54%}.hero-photo-label{left:23px;top:21px}.hero-note{font-size:17px;right:0;bottom:-2px;padding:12px 17px}.hero-note>span{width:35px;height:35px}.hero-note small{font-size:9px}.hero-note>svg{width:23px;margin-left:8px}.hero-doodle{left:-9px;bottom:10px;font-size:48px}.search-bar{grid-template-columns:1fr 1fr;padding:16px;gap:16px 0}.search-bar .search-location{grid-column:1/-1;border:0;border-bottom:1px solid var(--line);padding:0 0 14px}.search-bar>label:nth-child(2){padding-left:0}.search-bar>label:nth-child(3){padding-right:0}.search-bar input,.search-bar select{font-size:12px}.search-label{font-size:8px;letter-spacing:1px}.search-bar>label{gap:7px}.search-submit{font-size:12px;min-height:44px}.search-footnote{font-size:8px;text-align:center;line-height:1.6;gap:5px}.discover-section{padding-top:34px}.section-heading h2{font-size:27px;letter-spacing:-.5px;max-width:310px;line-height:1.2;margin-top:9px}.section-heading .eyebrow{font-size:8px}.listing-tabs{gap:0}.listing-tabs button{padding:9px 12px;font-size:10px;gap:5px}.listing-tabs button>svg{width:13px}.filter-button{padding:8px 10px;font-size:10px;gap:5px}.filter-button>svg{width:13px}.filter-count{width:14px;height:14px;font-size:8px}.results-heading{margin:16px 0;font-size:10px}.sort-select{gap:3px}.sort-select select{font-size:9px;max-width:115px}.sort-select>svg{width:11px}.listing-grid{grid-template-columns:1fr;gap:21px}.card-image-wrap{height:242px;margin:8px 8px 0}.card-content{padding:17px 18px}.card-price p{font-size:25px}.card-price p>span{font-size:11px}.card-content h3{font-size:14px;margin-top:7px}.card-address{font-size:11px;margin-top:6px}.card-facts{font-size:11px;gap:23px;padding-top:15px;margin-top:17px}.type-badge{font-size:10px}.save-button{width:34px;height:34px}.list-banner{position:relative;flex-wrap:wrap;padding:25px 22px;gap:16px;margin-block:32px}.banner-illustration{width:48px;height:48px}.banner-illustration>svg{width:32px}.banner-illustration>span{font-size:24px;width:23px}.list-banner>div:nth-child(2){flex:1}.list-banner h2{font-size:23px}.list-banner .eyebrow{font-size:6px;letter-spacing:.8px}.list-banner p:not(.eyebrow){font-size:9px}.list-banner>.button{margin-left:64px;font-size:11px}.site-footer{align-items:flex-start;gap:10px;padding-block:23px}.footer-brand{font-size:20px}.site-footer p{font-size:8px}.footer-right{font-size:8px;gap:11px;padding-top:4px}.footer-right>span:first-child{font-size:8px}.filter-panel{flex-wrap:wrap;gap:18px;padding:16px}.filter-panel .field{width:100%}.filter-panel .text-button{font-size:11px}.checkbox-label{font-size:11px}.interior-page{padding-top:28px;padding-bottom:35px}.interior-page>h1,.management-heading h1{font-size:35px;line-height:1.15;margin-top:13px}.page-description{font-size:12px}.empty-state{padding:40px 20px;margin-top:26px}.empty-state h2{font-size:26px}.empty-state p{font-size:12px}.modal-inner{padding:30px 24px}.modal h2{font-size:31px}.modal .muted{font-size:12px}.detail-topline{margin-bottom:20px}.detail-photo{height:280px;border-radius:10px}.detail-photo>.type-badge{top:15px;left:15px;font-size:10px}.detail-columns{display:flex;flex-direction:column;margin-top:26px;gap:25px}.detail-columns>div{width:100%}.detail-columns h1{font-size:36px;line-height:1.15;margin-block:12px}.detail-address{font-size:11px;align-items:flex-start}.detail-address svg{flex-shrink:0;margin-top:2px}.detail-facts{gap:25px;font-size:12px;margin-top:23px;padding-block:22px}.detail-facts svg{width:18px}.detail-section{padding-block:24px}.detail-section h2{font-size:24px}.amenities-grid{grid-template-columns:1fr 1fr;font-size:11px;gap:17px}.availability{font-size:11px}.contact-card{width:100%;position:static;padding:24px}.contact-price{font-size:31px}.contact-host{padding-block:19px;margin-block:17px}.contact-card>.muted{font-size:12px}.contact-card .fine-print{max-width:260px;margin-inline:auto}.management-heading{display:block}.management-heading>.button{margin-top:18px}.management-card{flex-wrap:wrap;gap:14px;padding:11px}.management-image{width:100px;height:123px}.management-info h2{font-size:13px;margin-top:6px;line-height:1.5}.management-info>p{font-size:9px}.management-info>strong{font-size:17px}.management-actions{max-width:none;width:100%;border-top:1px solid var(--line);padding-top:11px;flex-wrap:nowrap;justify-content:flex-start;gap:8px}.management-actions .button{width:auto;font-size:10px;padding:8px 14px}.management-actions>.delete-button{margin-left:auto}.inquiries-section{margin-top:35px}.inquiry-top{flex-direction:column;gap:9px}.inquiry-top strong{font-size:12px;overflow-wrap:anywhere}.inquiry-top p{font-size:10px;line-height:1.7}.inquiry-card{padding:20px}.inquiry-message{font-size:12px}.inquiry-top time{font-size:9px}.inquiry-empty{padding:30px 20px}.inquiry-empty>p{font-size:13px}.inquiry-empty>span{font-size:10px}.form-page>.back-link{margin-bottom:24px}.form-section{grid-template-columns:1fr;gap:23px;padding-block:25px}.form-section-heading{gap:12px}.form-section-heading h2{font-size:23px;margin-bottom:4px}.form-section-heading p{font-size:11px;max-width:none}.form-section-heading>span{margin-top:1px}.form-fields{gap:19px}.form-section-heading p{max-width:280px}.field input,.field select,.field textarea{font-size:13px}.form-bottom{flex-direction:column;align-items:stretch;gap:16px}.form-bottom>span{text-align:center;font-size:9px}.form-bottom>.button{padding:14px}.upload-zone{padding-block:28px}.modal-actions{flex-wrap:wrap}.clear-filters{margin-left:5px}.skeleton-card>div{height:240px}}
 @media(max-width:400px){.header-inner{width:calc(100% - 32px);gap:10px}.header-actions{gap:12px}.header-post{font-size:10px;padding:9px 10px;gap:5px}.header-post>svg{width:13px}.brand{font-size:21px}.brand-icon{width:29px;height:31px;margin-right:7px}.main-nav{gap:35px}.listing-tabs button{padding-inline:9px}.filter-button{padding-inline:8px}.hero-copy h1{font-size:55px}.card-facts{gap:17px;font-size:10px}.card-address{font-size:10px}.list-banner{padding-inline:17px;gap:13px}.list-banner h2{font-size:21px}.list-banner>.button{margin-left:61px}.footer-right{font-size:7px}.footer-right>span:first-child{font-size:7px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.listing-tour,
+.tour-editor {
+  color: var(--ink);
+  background: #f5f7f0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-top: 24px;
+  padding: clamp(16px, 3vw, 25px);
+}
+
+.listing-tour-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+
+.listing-tour h2,
+.tour-editor h2 {
+  margin-bottom: 6px;
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 400;
+}
+
+.tour-help,
+.tour-feedback {
+  color: #465642;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.tour-feedback {
+  margin-block: 8px;
+}
+
+.tour-viewer {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.tour-canvas-frame {
+  position: relative;
+  overflow: hidden;
+  height: clamp(245px, 48vw, 480px);
+  border: 1px solid #cbd5c3;
+  border-radius: 10px;
+  background: #e9eee4;
+}
+
+.tour-canvas-frame:focus-within {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+
+.tour-canvas-frame canvas {
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
+.tour-canvas-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  color: #465642;
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.tour-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tour-actions .button,
+.listing-tour-heading .button,
+.tour-editor > .button {
+  min-height: 44px;
+}
+
+.tour-editor,
+.tour-upload {
+  display: grid;
+  align-items: start;
+  justify-items: start;
+  gap: 12px;
+}
+
+.tour-editor .tour-viewer {
+  width: 100%;
+}
+
+.tour-upload {
+  width: min(360px, 100%);
+}
+
+.tour-upload .field {
+  width: 100%;
+}
+
+.tour-progress {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  color: #465642;
+  font-size: 13px;
+}
+
+.tour-progress label {
+  display: grid;
+  gap: 4px;
+}
+
+.tour-progress progress {
+  accent-color: var(--green);
+}
