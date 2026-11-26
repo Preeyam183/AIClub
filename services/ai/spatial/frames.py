@@ -5,6 +5,7 @@ Shared base for RentCheck NB CV features.
 Pulls clean frames out of a phone video for:
   * listing mode: walkthrough video -> distinct, sharp frames for listing photos
   * pano mode:    spin-in-place video -> evenly spaced, sharp frames for stitching
+  * reconstruction mode: walkthrough -> sharp, overlapping views for COLMAP
 
 How it works:
   1. Split the video into short time windows (1 / fps seconds each).
@@ -131,8 +132,9 @@ def save(frames, dropped, out_dir: Path, meta: dict):
     records = []
     for n, f in enumerate(frames):
         name = f"frame_{n:04d}.jpg"
-        cv2.imwrite(str(out_dir / name), f["frame"],
-                    [cv2.IMWRITE_JPEG_QUALITY, 92])
+        if not cv2.imwrite(str(out_dir / name), f["frame"],
+                           [cv2.IMWRITE_JPEG_QUALITY, 92]):
+            raise OSError(f"Could not write {name}")
         records.append({
             "file": name,
             "source_frame": f["index"],
@@ -178,9 +180,9 @@ def main():
     p = argparse.ArgumentParser(description="Extract clean frames from a video.")
     p.add_argument("video", help="input video file")
     p.add_argument("out", help="output folder")
-    p.add_argument("--mode", choices=["listing", "pano"], default="listing")
+    p.add_argument("--mode", choices=["listing", "pano", "reconstruction"], default="listing")
     p.add_argument("--fps", type=float, default=None,
-                   help="frames to keep per second (default: listing 2, pano 3)")
+                   help="frames to keep per second (default: listing 2, pano/reconstruction 3)")
     p.add_argument("--max-side", type=int, default=1600,
                    help="resize so the longest side is at most this many pixels")
     p.add_argument("--blur-ratio", type=float, default=0.4,
