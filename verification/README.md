@@ -30,3 +30,14 @@ For each candidate, open the GLB using RentCheck's Three.js viewer. Record viewe
 | Negative cases | Corrupt and low-overlap clips yield actionable failures. A failed job never becomes public, and the gallery still loads. |
 
 Record each staged check as passed, failed, or blocked with the exact revision and a reproducible observation. Release review requires both the benchmark and the staged checks.
+
+## Repeat the local Auth and Storage smoke
+
+Use a separate local Supabase project named `rentcheck-reliability-<suffix>` with unused ports and both migrations copied from the backend worktree. Start it with the Supabase CLI. From this worktree, after installing dependencies in the backend worktree with `uv sync --frozen`, run:
+
+```sh
+../backend/services/tour_backend/.venv/bin/python \
+  verification/local_supabase_smoke.py /path/to/disposable-project
+```
+
+The smoke reads the disposable project's local connection details from the CLI without printing or storing them. It starts and stops its own API and stub worker. It sends only synthetic upload bytes and verifies the bundled GLB through real Auth, Storage, and TUS. Use `--supabase` to select a CLI binary or `--api-port` if port 18080 is in use. Stop the disposable project after testing. See [the recorded results](RESULTS.md).
