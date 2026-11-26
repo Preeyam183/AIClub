@@ -34,3 +34,14 @@ def test_other_storage_errors_are_still_raised(status, code):
     storage = connect_storage(status, {"code": code})
     with storage.client, pytest.raises(httpx.HTTPStatusError):
         storage.size("fixture.mp4")
+
+
+def test_signed_resumable_endpoint_follows_supabase_url(monkeypatch):
+    monkeypatch.setenv("TOUR_DATABASE_URL", "dbname=ignored")
+    monkeypatch.setenv("SUPABASE_URL", "https://example.invalid/")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-key")
+    monkeypatch.delenv("SUPABASE_RESUMABLE_ENDPOINT", raising=False)
+
+    assert Settings.from_env().resumable_endpoint == "https://example.invalid/storage/v1/upload/resumable/sign"
+    monkeypatch.setenv("SUPABASE_RESUMABLE_ENDPOINT", "https://direct.example.invalid/upload/resumable/sign")
+    assert Settings.from_env().resumable_endpoint == "https://direct.example.invalid/upload/resumable/sign"

@@ -38,7 +38,7 @@ class Settings:
             database_url=required("TOUR_DATABASE_URL"),
             supabase_url=supabase_url,
             service_role_key=required("SUPABASE_SERVICE_ROLE_KEY"),
-            resumable_endpoint=resumable_endpoint or f"{supabase_url}/storage/v1/upload/resumable",
+            resumable_endpoint=resumable_endpoint or f"{supabase_url}/storage/v1/upload/resumable/sign",
             cors_origins=tuple(origin.strip() for origin in origins if origin.strip()),
             reconstruct_command=os.environ.get("TOUR_RECONSTRUCT_COMMAND", "rentcheck-reconstruct"),
         )

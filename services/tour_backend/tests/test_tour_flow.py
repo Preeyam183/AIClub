@@ -91,7 +91,7 @@ def services():
         connection.execute("insert into auth.users (id) values (%s), (%s)", (OWNER, OTHER))
     settings = Settings(
         database_url=url, supabase_url="https://example.invalid", service_role_key="test-key",
-        resumable_endpoint="https://example.invalid/storage/v1/upload/resumable",
+        resumable_endpoint="https://example.invalid/storage/v1/upload/resumable/sign",
         cors_origins=("http://localhost:5173",), reconstruct_command="rentcheck-tour-stub",
     )
     db = TourDatabase(url)

@@ -11,7 +11,8 @@ def _object_missing(response: httpx.Response) -> bool:
     if response.status_code not in (400, 404):
         return False
     try:
-        details = response.read() and response.json()
+        response.read()
+        details = response.json()
     except ValueError:
         details = None
     code = details.get("code") if isinstance(details, dict) else None
