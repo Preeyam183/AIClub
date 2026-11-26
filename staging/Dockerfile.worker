@@ -6,7 +6,8 @@ USER root
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
 WORKDIR /opt/rentcheck-tour
-COPY --from=backend services/tour_backend/ ./
+COPY --from=backend services/tour_backend/pyproject.toml services/tour_backend/uv.lock ./
+COPY --from=backend services/tour_backend/src ./src
 RUN uv sync --frozen --no-dev --python 3.12 &&     groupadd --system tourworker && useradd --system --gid tourworker --create-home tourworker
 
 USER tourworker
