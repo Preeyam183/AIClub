@@ -38,11 +38,11 @@ All routes below are relative to `/api/v1/listings/{listingId}`. Owner operation
 
 A job is `{id, status, stage, errorCode}`. Poll active jobs while the owner editor is open. Status transitions are `awaiting_upload → queued → processing → ready | failed`. A cancellation is recorded as `failed` with `upload_canceled`. Stage and error code can be null. A terminal failure can be retried by uploading a new video. An operation conflicting with job state returns HTTP 409.
 
-The client sends `video/mp4` or `video/quicktime` and a byte count. TUS uploads use `x-signature`, 6 MiB chunks, and metadata keys `bucketName`, `objectName`, and `contentType`. Upload paths are unique and uploads cannot overwrite existing objects. [Supabase resumable uploads](https://supabase.com/docs/guides/storage/uploads/resumable-uploads)
+The client sends `video/mp4` or `video/quicktime` and a byte count. TUS uploads use the signed `/storage/v1/upload/resumable/sign` endpoint, an `x-signature` header, 6 MiB chunks, and metadata keys `bucketName`, `objectName`, and `contentType`. Upload paths are unique and uploads cannot overwrite existing objects. [Supabase resumable uploads](https://supabase.com/docs/guides/storage/uploads/resumable-uploads)
 
 A tour asset is `{revisionId, glbUrl, expiresAt}` with an ISO 8601 expiration. The GLB contains its mesh and textures, with no external dependencies. The viewer is Y-up and frames the mesh from its bounds. Camera viewpoints and dimensions are outside v1.
 
-The backend runner invokes `rentcheck-reconstruct VIDEO OUTPUT_DIR` as an argument vector. On success the command exits zero and writes `tour.glb` and `tour.json`. The manifest has `schemaVersion: 1`, `assetKind: "textured_mesh"`, `scale: "unverified"`, and a `metrics` object. Failures exit nonzero with a JSON line `{code,message}` on stderr. Pipeline error codes include `invalid_video`, `insufficient_overlap`, `invalid_artifact`, `processing_timeout`, `worker_unavailable`, and `reconstruction_failed`.
+The backend runner invokes `rentcheck-reconstruct VIDEO OUTPUT_DIR` as an argument vector. On success the command exits zero and writes `tour.glb` and `tour.json`. The manifest has `schemaVersion: 1`, `assetKind: "textured_mesh"`, `scale: "unverified"`, and a `metrics` object. Failures exit nonzero with a JSON line `{code,message}` on stderr. The command can emit JSON stage updates as `{stage,progress}` on stdout. Pipeline error codes include `invalid_video`, `insufficient_overlap`, `invalid_artifact`, `processing_timeout`, `worker_unavailable`, and `reconstruction_failed`.
 
 ## Verification and staging
 
@@ -52,3 +52,5 @@ Keep the frontend flag off by default. Use `VITE_TOUR_ENABLED=true` and `VITE_TO
 - Tune on two consented development clips, then freeze configuration and run five held-out walkthroughs from separate properties on the documented GPU. Cover portrait or variable-frame-rate video, low texture, and mirrors. At least four must produce a validator-clean GLB in 30 minutes of worker processing and at most 40 MiB. Three.js must load each accepted result and a reviewer must see at least three of four pre-marked room regions without major holes or disconnected geometry.
 - Exercise corrupt video, insufficient overlap, interrupted jobs, and attempts to access a different owner's jobs or preview. Repeat a successful reconstruction. Run one real upload through GPU processing, owner preview, publication, and signed-out viewing. Confirm rented, deleted, and unpublished listings stop issuing public links.
 - Record exact branch and image revisions, GPU, registration ratio, reprojection error, runtime, artifact size, and scene review. Keep test footage private. The small benchmark supports a pilot decision.
+
+See the staging runbook and acceptance procedures on `tour/reliability` with `git show tour/reliability:staging/README.md` and `git show tour/reliability:verification/README.md`.
