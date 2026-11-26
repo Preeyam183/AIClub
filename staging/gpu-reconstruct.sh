@@ -7,11 +7,10 @@ if [ "$#" -ne 2 ]; then
 fi
 
 image="${TOUR_RECONSTRUCTION_IMAGE:?Set TOUR_RECONSTRUCTION_IMAGE to the built revision}"
-video_extension="${1##*.}"
 docker run --rm --platform linux/amd64 --gpus all --network none \
   --user "$(id -u):$(id -g)" --env HOME=/tmp \
-  --mount "type=bind,source=$1,target=/input/video.$video_extension,readonly" \
+  --mount "type=bind,source=$1,target=/input/video,readonly" \
   --mount "type=bind,source=$2,target=/output" \
-  "$image" "/input/video.$video_extension" /output/result
+  "$image" "/input/video" /output/result
 mv "$2/result/tour.glb" "$2/result/tour.json" "$2/"
 rmdir "$2/result"
