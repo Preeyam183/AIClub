@@ -28,7 +28,13 @@ Two incompatibilities in the first local run were fixed and rechecked. Supabase 
 
 A separate headless Chrome run used the frontend at `ebde887`, backend at `0647a9c`, and the same disposable Supabase stack. The owner signed in through Supabase Auth and uploaded a generated MP4 through signed TUS in the listing editor. The browser observed the stub worker reach ready, rendered the owner preview, and published the tour. A signed-out browser rendered the signed GLB alongside the listing photos. Unpublishing made the public endpoint return 404. This used a temporary browser harness and the bundled model.
 
+## Container and sparse reconstruction checks
+
+The staging Compose configuration validated with the example environment. The API image, Linux amd64 reconstruction image, and derived Linux amd64 worker image built. The packaged API responded on `/healthz`. The derived worker entrypoint started and requested the missing staging configuration.
+
+COLMAP ran on the CPU in the reconstruction image against 32 procedurally generated overlapping images. It registered all 32, triangulated 5,233 points, and reported a mean reprojection error of 0.213 pixels. The packaged reconstruction command rejected a corrupt input as `invalid_video` and reported `worker_unavailable` for a valid synthetic clip on the host without CUDA. Both failures left the output absent. These checks exercised the build and sparse path. The dense CUDA stages and room coverage require the held-out GPU run.
+
 ## Open acceptance checks
 
-- Build and run the real dense reconstruction worker on Linux/NVIDIA. Run the frozen pipeline against the held-out corpus and record registration, reprojection error, runtime, artifact size, and visual coverage.
+- Run the dense reconstruction worker on Linux/NVIDIA. Run the frozen pipeline against the held-out corpus and record registration, reprojection error, runtime, artifact size, and visual coverage.
 - Run a real recording through owner upload, GPU reconstruction, preview, publication, and signed-out viewing in the configured staging project. Exercise interrupted processing and corrupt or insufficient-overlap recordings there. Local synthetic upload results establish service compatibility. Scene quality and GPU runtime remain unverified.
