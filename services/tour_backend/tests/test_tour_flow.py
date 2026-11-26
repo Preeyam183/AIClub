@@ -37,7 +37,8 @@ def respond(request: httpx.Request) -> httpx.Response:
     if key.startswith("info/"):
         bucket, name = key.removeprefix("info/").split("/", 1)
         value = OBJECTS.get((bucket, name))
-        return httpx.Response(200, json={"size": len(value)}) if value is not None else httpx.Response(404)
+        return (httpx.Response(200, json={"size": len(value)}) if value is not None
+                else httpx.Response(400, json={"statusCode": "404", "error": "not_found", "code": "NoSuchKey"}))
     if key.startswith("sign/"):
         bucket, name = key.removeprefix("sign/").split("/", 1)
         assert bucket == ASSET_BUCKET

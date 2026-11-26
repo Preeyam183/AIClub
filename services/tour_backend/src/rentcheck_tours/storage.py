@@ -7,6 +7,19 @@ import httpx
 from .config import ASSET_BUCKET, SIGNED_ASSET_SECONDS, SOURCE_BUCKET, Settings, TourError
 
 
+def _object_missing(response: httpx.Response) -> bool:
+    if response.status_code not in (400, 404):
+        return False
+    try:
+        details = response.read() and response.json()
+    except ValueError:
+        details = None
+    code = details.get("code") if isinstance(details, dict) else None
+    # Some Storage versions encode a missing key as HTTP 400 with NoSuchKey.
+    # Other typed errors, such as NoSuchBucket, indicate a dependency problem.
+    return code == "NoSuchKey" if code else response.status_code == 404
+
+
 class Supabase:
     def __init__(self, settings: Settings, *, transport: httpx.BaseTransport | None = None):
         self.settings = settings
@@ -52,7 +65,7 @@ class Supabase:
         response = self.client.get(
             f"{self.storage_url}/object/info/{SOURCE_BUCKET}/{path}", headers=self.service_headers,
         )
-        if response.status_code == 404:
+        if _object_missing(response):
             return None
         response.raise_for_status()
         try:
@@ -66,7 +79,7 @@ class Supabase:
             headers=self.service_headers,
             json={"expiresIn": SIGNED_ASSET_SECONDS},
         )
-        if response.status_code == 404:
+        if _object_missing(response):
             raise TourError(404, "not_found")
         response.raise_for_status()
         try:
@@ -81,7 +94,7 @@ class Supabase:
         with self.client.stream(
             "GET", f"{self.storage_url}/object/{SOURCE_BUCKET}/{path}", headers=self.service_headers,
         ) as response:
-            if response.status_code == 404:
+            if _object_missing(response):
                 raise TourError(404, "source_missing")
             response.raise_for_status()
             size = 0
@@ -114,5 +127,5 @@ class Supabase:
             "DELETE", f"{self.storage_url}/object/{bucket}",
             headers=self.service_headers, json={"prefixes": [path]},
         )
-        if response.status_code != 404:
+        if not _object_missing(response):
             response.raise_for_status()
