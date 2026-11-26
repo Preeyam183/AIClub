@@ -1,0 +1,29 @@
+[project]
+name = "rentcheck-tours"
+version = "0.1.0"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+  "fastapi>=0.116,<1",
+  "httpx>=0.28,<1",
+  "psycopg[binary]>=3.2,<4",
+  "psycopg-pool>=3.2,<4",
+  "uvicorn>=0.35,<1",
+]
+
+[project.scripts]
+rentcheck-tour-api = "rentcheck_tours.api:main"
+rentcheck-tour-worker = "rentcheck_tours.worker:main"
+rentcheck-tour-stub = "rentcheck_tours.stub:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rentcheck_tours"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
