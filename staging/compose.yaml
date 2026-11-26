@@ -1,0 +1,28 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+      additional_contexts:
+        backend: ${TOUR_BACKEND_WORKTREE:-../../backend}
+    env_file: .env.local
+    ports:
+      - "127.0.0.1:${TOUR_API_PORT:-8000}:8080"
+    init: true
+    restart: unless-stopped
+
+  worker:
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+      additional_contexts:
+        backend: ${TOUR_BACKEND_WORKTREE:-../../backend}
+      args:
+        TOUR_RECONSTRUCTION_IMAGE: ${TOUR_RECONSTRUCTION_IMAGE:-rentcheck-reconstruction:staging}
+    env_file: .env.local
+    environment:
+      TOUR_RECONSTRUCT_COMMAND: rentcheck-reconstruct
+    gpus: all
+    init: true
+    restart: unless-stopped
