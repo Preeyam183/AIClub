@@ -52,8 +52,8 @@ class ReconstructionTests(unittest.TestCase):
             "-pix_fmt", "yuv420p", "-c:a", "aac", str(source),
         ], check=True)
         subprocess.run([
-            "ffmpeg", "-nostdin", "-v", "error", "-i", str(source), "-c", "copy",
-            "-metadata:s:v:0", "rotate=90", str(rotated),
+            "ffmpeg", "-nostdin", "-v", "error", "-display_rotation:v:0", "90",
+            "-i", str(source), "-c", "copy", str(rotated),
         ], check=True)
 
         self.assertEqual(reconstruct.prepare_video(rotated, normalized, self.deadline), 15)
