@@ -6,7 +6,7 @@ Use two consented development clips for tuning and record the final pipeline rev
 
 Create a private JSON fixture list with seven or more entries. Each positive case uses `{"id":"room-a","propertyId":"property-a","video":"clips/room-a.mp4"}`. Include at least one case with `"expectedError":"invalid_video"` and one with `"expectedError":"insufficient_overlap"`. The video paths are relative to the JSON file. Add neither the two development clips nor their properties to the held-out set.
 
-On the Linux/NVIDIA host, install the [Khronos glTF Validator CLI](https://github.com/KhronosGroup/glTF-Validator#command-line-tool-usage). Build the tagged image as described in the [staging runbook](../staging/README.md). From the reliability worktree, run the following with private absolute file and directory paths.
+On the Linux/NVIDIA host, install the [Khronos glTF Validator CLI](https://github.com/KhronosGroup/glTF-Validator#command-line-tool-usage). Build the tagged image as described in the [staging runbook](../staging/README.md). From the repository root, run the following with private absolute file and directory paths.
 
 ```sh
 TOUR_RECONSTRUCTION_IMAGE=rentcheck-reconstruction:YOUR_BUILD_REVISION \
@@ -33,10 +33,10 @@ Record each staged check as passed, failed, or blocked with the exact revision a
 
 ## Repeat the local Auth and Storage smoke
 
-Use a separate local Supabase project named `rentcheck-reliability-<suffix>` with unused ports and both migrations copied from the backend worktree. Start it with the Supabase CLI. From this worktree, after installing dependencies in the backend worktree with `uv sync --frozen`, run:
+Use a separate local Supabase project named `rentcheck-reliability-<suffix>` with unused ports and both migrations copied from this repository. Start it with the Supabase CLI. From the repository root, after running `uv sync --frozen` in `services/tour_backend`, run:
 
 ```sh
-../backend/services/tour_backend/.venv/bin/python \
+services/tour_backend/.venv/bin/python \
   verification/local_supabase_smoke.py /path/to/disposable-project
 ```
 
