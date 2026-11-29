@@ -7,3 +7,14 @@ dist/
 .DS_Store
 test-results/
 playwright-report/
+
+# Python tour service
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Walkthrough inputs and generated reconstructions
+captures/
+out_*/
+*.mp4
+*.mov
