@@ -34,6 +34,12 @@ The staging Compose configuration validated with the example environment. The AP
 
 COLMAP ran on the CPU in the reconstruction image against 32 procedurally generated overlapping images. It registered all 32, triangulated 5,233 points, and reported a mean reprojection error of 0.213 pixels. The packaged reconstruction command rejected a corrupt input as `invalid_video` and reported `worker_unavailable` for a valid synthetic clip on the host without CUDA. Both failures left the output absent. These checks exercised the build and sparse path. The dense CUDA stages and room coverage require the held-out GPU run.
 
+## Main integration checks
+
+The combined checkout at `7d85399` passed 32 Vitest tests, eight Python backend tests with disposable UTF-8 PostgreSQL, and nine reconstruction tests in the Linux worker image. The rotation fixture uses an explicit display matrix supported by the worker's bundled FFmpeg. Production builds passed with the tour flag enabled and with its default settings. The API, reconstruction, and derived worker images built, and the staging Compose configuration validated.
+
+The local Supabase smoke also passed from the combined checkout. It exercised signed resumable uploads, private previews, and publication with the reconstruction stub. The tour remains off by default while the Linux/NVIDIA acceptance checks are open.
+
 ## Open acceptance checks
 
 - Run the dense reconstruction worker on Linux/NVIDIA. Run the frozen pipeline against the held-out corpus and record registration, reprojection error, runtime, artifact size, and visual coverage.
