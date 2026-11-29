@@ -2,7 +2,7 @@
 
 RentCheck is an apartment marketplace for leases, subleases, and rentals. The current marketplace uses React, TypeScript, and Vite, with Supabase for authentication, database, and listing photos.
 
-A separate one-room 3D tour pilot is in development. The pilot will let a landlord upload a short walkthrough, preview the generated scene, and publish it on the listing for renters to explore. See the [3D tour architecture on the CV pipeline branch](https://github.com/Preeyam183/AIClub/blob/cv-pipeline/docs/3D_TOUR_ARCHITECTURE.md) for the design and acceptance criteria.
+The one-room 3D tour pilot lets a landlord upload a short walkthrough, preview the generated scene, and publish it on a listing. The feature is off by default. The browser demo uses a bundled room, and staging uses a separate API and Linux/NVIDIA worker. See the [architecture](docs/3D_TOUR_ARCHITECTURE.md), [staging runbook](staging/README.md), and [verification results](verification/RESULTS.md).
 
 ## Run locally
 
@@ -16,6 +16,8 @@ npm run dev
 Open the local URL printed by Vite, usually `http://localhost:5173`.
 
 Without Supabase environment variables, the app runs in **demo mode** with six fictional listings around New Brunswick, NJ. Click **Log in → Continue with demo account** to save places, post a listing, edit it, mark it rented, and send demo inquiries. Demo changes persist only in this browser. Demo photos are limited to 2 MB combined per upload to accommodate browser storage. No real people receive demo inquiries. Clear the `rentcheck-*-v1` localStorage entries to reset the demo.
+
+Set `VITE_TOUR_ENABLED=true` when starting the demo and open `/listings/maple-loft` to try the 3D viewer.
 
 ## Connect your existing Supabase project
 
@@ -56,7 +58,7 @@ npm run build
 npm run preview
 ```
 
-The build outputs `dist/`. Deploy it on a static host with SPA fallback: all unknown routes must serve `index.html` (a Netlify/Cloudflare Pages `_redirects` file is included). Set the two public Supabase variables in the build environment. This app does not need a separate application server.
+The build outputs `dist/`. Deploy it on a static host with SPA fallback: all unknown routes must serve `index.html` (a Netlify/Cloudflare Pages `_redirects` file is included). Set the two public Supabase variables in the build environment. The marketplace can run without a separate application server.
 
 Tests cover search and validation, page rendering and ownership gates, and the actual SQL migration running in embedded Postgres (PGlite) with minimal Supabase Auth/Storage shims. Database tests verify public browsing, private favorites and inquiries, sender spoofing prevention, listing ownership, photo folder access, rented-listing restrictions, constraints, and deletion cascades. They do not replace a live Supabase authentication and upload test. Browser-based visual QA was unavailable in the initial development environment.
 

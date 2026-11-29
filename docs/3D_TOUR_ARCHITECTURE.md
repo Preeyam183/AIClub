@@ -11,7 +11,7 @@ A landlord uploads one room walkthrough from a saved listing, watches its proces
 | `tour/reconstruction` | `cv-pipeline` | Standalone OpenCV/COLMAP/Blender reconstruction command and Linux/NVIDIA image. |
 | `tour/reliability` | `cv-pipeline` | Validation harness, staging assembly, and acceptance record. |
 
-Develop and test in independent worktrees. Stage exact revisions side by side with the backend runner invoking the reconstruction executable. After the acceptance report is available, maintainers review whether to merge.
+The pilot was developed and first tested in independent worktrees. Staging records the tested revisions and runs the backend worker against the reconstruction executable. The Linux/NVIDIA benchmark is the release gate.
 
 ## Upload, reconstruction, and publication
 
@@ -53,4 +53,4 @@ Keep the frontend flag off by default. Use `VITE_TOUR_ENABLED=true` and `VITE_TO
 - Exercise corrupt video, insufficient overlap, interrupted jobs, and attempts to access a different owner's jobs or preview. Repeat a successful reconstruction. Run one real upload through GPU processing, owner preview, publication, and signed-out viewing. Confirm rented, deleted, and unpublished listings stop issuing public links.
 - Record exact branch and image revisions, GPU, registration ratio, reprojection error, runtime, artifact size, and scene review. Keep test footage private. The small benchmark supports a pilot decision.
 
-See the staging runbook and acceptance procedures on `tour/reliability` with `git show tour/reliability:staging/README.md` and `git show tour/reliability:verification/README.md`.
+See the [staging runbook](../staging/README.md) and [acceptance procedures](../verification/README.md).

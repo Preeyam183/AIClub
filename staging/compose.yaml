@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile.api
       additional_contexts:
-        backend: ${TOUR_BACKEND_WORKTREE:-../../backend}
+        backend: ${TOUR_BACKEND_WORKTREE:-..}
     env_file: .env.local
     ports:
       - "127.0.0.1:${TOUR_API_PORT:-8000}:8080"
@@ -17,7 +17,7 @@ services:
       context: .
       dockerfile: Dockerfile.worker
       additional_contexts:
-        backend: ${TOUR_BACKEND_WORKTREE:-../../backend}
+        backend: ${TOUR_BACKEND_WORKTREE:-..}
       args:
         TOUR_RECONSTRUCTION_IMAGE: ${TOUR_RECONSTRUCTION_IMAGE:-rentcheck-reconstruction:staging}
     env_file: .env.local
