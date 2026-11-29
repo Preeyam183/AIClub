@@ -1,0 +1,12 @@
+FROM ghcr.io/astral-sh/uv:0.11.32 AS uv
+FROM python:3.12-slim-bookworm
+
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /opt/rentcheck-tour
+COPY --from=backend services/tour_backend/pyproject.toml services/tour_backend/uv.lock ./
+COPY --from=backend services/tour_backend/src ./src
+RUN uv sync --frozen --no-dev &&     groupadd --system rentcheck && useradd --system --gid rentcheck --create-home rentcheck
+
+USER rentcheck
+EXPOSE 8080
+ENTRYPOINT ["/opt/rentcheck-tour/.venv/bin/rentcheck-tour-api"]
