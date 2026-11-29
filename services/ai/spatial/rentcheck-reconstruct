@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+PYTHONPATH=/opt/rentcheck-reconstruction exec /usr/bin/python3 -m services.ai.spatial.reconstruct "$@"

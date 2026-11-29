@@ -1,0 +1,9 @@
+**
+!services/
+!services/ai/
+!services/ai/spatial/
+!services/ai/spatial/Dockerfile
+!services/ai/spatial/frames.py
+!services/ai/spatial/reconstruct.py
+!services/ai/spatial/export_tour.py
+!services/ai/spatial/rentcheck-reconstruct
