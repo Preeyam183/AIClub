@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Camera, Check, X } from 'lucide-react';
@@ -7,7 +7,10 @@ import { amenities } from '../data/demo';
 import { isDemo } from '../lib/supabase';
 import { validateListing } from '../lib/listings';
 import { EmptyState } from '../components/Layout';
+import { connectedTours } from '../lib/tours';
 import type { Listing, ListingType } from '../types';
+
+const TourEditor = lazy(() => import('../components/TourEditor'));
 
 export function ListingFormPage() {
   const { id } = useParams();
@@ -65,5 +68,9 @@ export function ListingFormPage() {
       <section className="form-section"><div className="form-section-heading"><span>05</span><div><h2>Make the introduction.</h2><p>Let potential renters know who’s opening the door.</p></div></div><div className="form-fields"><label className="field">Your display name *<input name="host_name" required minLength={2} maxLength={80} defaultValue={existing?.host_name} placeholder="Alex Morgan" autoComplete="name" /></label><p className="field-note">Inquiries will appear in My listings. You can reply directly by email.</p></div></section>
       {error && <p className="form-error" role="alert">{error}</p>}<div className="form-bottom"><span>* Required fields{isDemo && ' · Demo: saved to this browser'}</span><button className="button primary" disabled={busy}>{busy ? 'Saving your place…' : existing ? 'Save changes' : 'Publish your place'}<ArrowRight size={17} /></button></div></fieldset>
     </form>
+    {existing && connectedTours && !isDemo && <Suspense fallback={<p className="tour-feedback" role="status">Opening tour controls…</p>}>
+      <TourEditor key={existing.id + user.id} listingId={existing.id}
+        ownerId={user.id} listingAvailable={existing.status === 'published'} />
+    </Suspense>}
   </div>;
 }
