@@ -39,6 +39,7 @@ beforeAll(async () => {
     grant all on storage.objects to anon, authenticated;
   `);
   await db.exec(readFileSync(new URL('../migrations/202611070001_initial_rentcheck.sql', import.meta.url), 'utf8'));
+  await db.exec(readFileSync(new URL('../migrations/202611260001_rentcheck_tours.sql', import.meta.url), 'utf8'));
   await asUser(owner);
   await db.query(`insert into public.rentcheck_listings
     (id,owner_id,title,description,address,city,state,price,beds,baths,sqft,listing_type,available_from,images,host_name)
@@ -51,6 +52,25 @@ describe('Supabase migration and row-level security', () => {
     await asUser(null);
     expect((await db.query('select id from public.rentcheck_listings')).rows).toHaveLength(1);
     await expect(db.query('delete from public.rentcheck_listings where id=$1', [listing])).rejects.toThrow();
+  });
+  it('keeps tour jobs, previews, and source objects out of direct client access', async () => {
+    await db.exec('reset role');
+    const privateBuckets = await db.query<{ id: string; public: boolean }>(
+      "select id, public from storage.buckets where id like 'rentcheck-tour-%' order by id",
+    );
+    expect(privateBuckets.rows).toEqual([
+      { id: 'rentcheck-tour-assets', public: false },
+      { id: 'rentcheck-tour-sources', public: false },
+    ]);
+    for (const id of [null, owner, renter, stranger]) {
+      await asUser(id);
+      await expect(db.query('select * from public.rentcheck_tour_jobs')).rejects.toThrow(/permission denied/);
+      await expect(db.query('select * from public.rentcheck_published_tours')).rejects.toThrow(/permission denied/);
+      await expect(db.query(
+        "insert into storage.objects(bucket_id,name) values ('rentcheck-tour-sources',$1)",
+        [`${owner}/source.mp4`],
+      )).rejects.toThrow(/row-level security/);
+    }
   });
   it('prevents another user from editing or deleting a listing', async () => {
     await asUser(renter);
