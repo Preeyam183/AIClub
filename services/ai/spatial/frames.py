@@ -92,6 +92,93 @@ def sample_sharpest(video_path: str, fps: float, max_side: int):
     return picks, video_fps, idx
 
 
+def sample_by_motion(video_path: str, max_side: int, target: float = 0.08,
+                     min_overlap: float = 0.5, fallback_sec: float = 1.0,
+                     flow_width: int = 480):
+    """Pick a new frame once the camera has actually moved, not on a timer.
+
+    Corners found in the last picked frame are tracked with optical flow.
+    A new frame is picked when either
+      * their median shift reaches `target` (fraction of image width), or
+      * fewer than `min_overlap` of them are still tracked (view changed a lot).
+    Among the frames seen while approaching that point, the sharpest is kept.
+    Standing still adds no frames; moving fast adds them more often.
+    If a view has almost no trackable texture, it falls back to one frame
+    every `fallback_sec` seconds.
+    """
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        raise SystemExit(f"Could not open video: {video_path}")
+    video_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    lk = dict(winSize=(21, 21), maxLevel=3,
+              criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
+
+    track = None          # {"ref": pts at last pick, "cur": pts now, "n0": count at pick}
+    picks, buffer = [], []
+    prev_small, last_pick_idx, idx = None, 0, 0
+
+    def start_tracking(small):
+        pts = cv2.goodFeaturesToTrack(small, maxCorners=400, qualityLevel=0.01,
+                                      minDistance=8)
+        if pts is None or len(pts) < 20:
+            return None
+        return {"ref": pts, "cur": pts.copy(), "n0": len(pts)}
+
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        h, w = frame.shape[:2]
+        scale = max_side / max(h, w)
+        if scale < 1:
+            frame = cv2.resize(frame, (int(w * scale), int(h * scale)),
+                               interpolation=cv2.INTER_AREA)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        fs = flow_width / gray.shape[1]
+        small = (cv2.resize(gray, (flow_width, int(gray.shape[0] * fs)),
+                            interpolation=cv2.INTER_AREA) if fs < 1 else gray)
+        cand = {"frame": frame, "gray": gray, "index": idx,
+                "time": idx / video_fps, "sharpness": sharpness(gray)}
+
+        if idx == 0:
+            picks.append({**cand, "flow_frac": 0.0, "overlap": 1.0})
+            track = start_tracking(small)
+            prev_small, idx = small, idx + 1
+            continue
+
+        if track is not None:
+            nxt, st, _ = cv2.calcOpticalFlowPyrLK(prev_small, small, track["cur"], None, **lk)
+            good = st.ravel() == 1
+            track["ref"], track["cur"] = track["ref"][good], nxt[good]
+            n = len(track["cur"])
+            overlap = n / track["n0"]
+            shift = (float(np.median(np.linalg.norm(
+                (track["cur"] - track["ref"]).reshape(-1, 2), axis=1))) / small.shape[1]
+                if n >= 8 else 1.0)
+            info = {"flow_frac": round(shift, 4), "overlap": round(overlap, 3)}
+            if shift >= 0.6 * target or overlap < min_overlap + 0.15:
+                buffer.append({**cand, **info})
+            trigger = shift >= target or overlap < min_overlap
+        else:
+            info = {"flow_frac": None, "overlap": None}
+            buffer.append({**cand, **info})
+            trigger = (idx - last_pick_idx) >= fallback_sec * video_fps
+
+        if trigger:
+            picks.append(max(buffer, key=lambda c: c["sharpness"]) if buffer
+                         else {**cand, **info})
+            buffer, last_pick_idx = [], idx
+            track = start_tracking(small)
+        elif track is None:
+            track = start_tracking(small)   # texture came back into view
+            if track is not None:
+                buffer, last_pick_idx = [], idx
+        prev_small, idx = small, idx + 1
+
+    cap.release()
+    return picks, video_fps, idx
+
+
 def filter_quality(frames, blur_ratio: float, dark: float, bright: float):
     """Drop frames much blurrier than the video's median, or badly exposed."""
     if not frames:
@@ -141,6 +228,8 @@ def save(frames, dropped, out_dir: Path, meta: dict):
             "time_sec": round(f["time"], 2),
             "sharpness": round(f["sharpness"], 1),
             "brightness": round(f["brightness"], 1),
+            **({"flow_frac": f["flow_frac"], "overlap": f["overlap"]}
+               if "flow_frac" in f else {}),
         })
 
     manifest = {
@@ -159,18 +248,32 @@ def save(frames, dropped, out_dir: Path, meta: dict):
 
 def run(video: str, out: str, mode: str, fps: float | None = None,
         max_side: int = 1600, blur_ratio: float = 0.4,
-        dark: float = 35, bright: float = 225, dup_dist: int = 10) -> dict:
-    """Run the whole pipeline. Importable from other modules."""
+        dark: float = 35, bright: float = 225, dup_dist: int = 10,
+        select: str = "time", motion_target: float = 0.08,
+        min_overlap: float = 0.5) -> dict:
+    """Run the whole pipeline. Importable from other modules.
+
+    select="time" keeps the sharpest frame in each 1/fps window (default).
+    select="motion" picks frames by camera movement (see sample_by_motion);
+    meant for reconstruction mode, where overlap matters more than timing.
+    """
     if fps is None:
         fps = 2.0 if mode == "listing" else 3.0
 
-    sampled, video_fps, total = sample_sharpest(video, fps, max_side)
+    if select == "motion":
+        sampled, video_fps, total = sample_by_motion(video, max_side, motion_target,
+                                                     min_overlap)
+    else:
+        sampled, video_fps, total = sample_sharpest(video, fps, max_side)
     kept, dropped = filter_quality(sampled, blur_ratio, dark, bright)
     if mode == "listing":
         kept, dups = remove_duplicates(kept, dup_dist)
         dropped += dups
 
-    meta = {"video": str(video), "mode": mode, "sample_fps": fps,
+    meta = {"video": str(video), "mode": mode, "select": select,
+            "sample_fps": fps if select == "time" else None,
+            **({"motion_target": motion_target, "min_overlap": min_overlap}
+               if select == "motion" else {}),
             "video_fps": round(video_fps, 2), "video_frames": total,
             "sampled": len(sampled)}
     return save(kept, dropped, Path(out), meta)
@@ -191,10 +294,18 @@ def main():
     p.add_argument("--bright", type=float, default=225, help="max mean brightness")
     p.add_argument("--dup-dist", type=int, default=10,
                    help="listing mode: hash distance at or below this = duplicate")
+    p.add_argument("--select", choices=["time", "motion"], default="time",
+                   help="time: sharpest frame per 1/fps window. motion: new frame "
+                        "when the camera has moved enough (for reconstruction)")
+    p.add_argument("--motion-target", type=float, default=0.08,
+                   help="motion: pick when tracked points shift this fraction of width")
+    p.add_argument("--min-overlap", type=float, default=0.5,
+                   help="motion: also pick when fewer than this share of points survive")
     a = p.parse_args()
 
     m = run(a.video, a.out, a.mode, a.fps, a.max_side,
-            a.blur_ratio, a.dark, a.bright, a.dup_dist)
+            a.blur_ratio, a.dark, a.bright, a.dup_dist,
+            a.select, a.motion_target, a.min_overlap)
     print(f"{m['video_frames']} video frames -> {m['sampled']} sampled -> "
           f"{m['kept']} kept. Dropped: {m['dropped_reasons'] or 'none'}")
     print(f"Saved to {a.out}/ (see manifest.json)")
