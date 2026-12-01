@@ -95,8 +95,17 @@ def sparse_metrics(image_dir: str, work_dir: str, max_image_size: int = 1600) ->
     }
 
 
+def gap_stats(manifest: dict) -> dict:
+    t = [f["time_sec"] for f in manifest["frames"]]
+    gaps = [b - a for a, b in zip(t, t[1:])]
+    return {"largestGapSec": round(max(gaps), 2) if gaps else None,
+            "gapsOver2s": sum(g > 2 for g in gaps),
+            "framesPerSec": round(len(t) / max(manifest["video_frames"] / manifest["video_fps"], 1e-9), 2)}
+
+
 def compare(video: str, out: str, max_side: int = 1600, fps: float = 3.0,
-            motion_target: float = 0.08, min_overlap: float = 0.5) -> dict:
+            motion_target: float = 0.08, min_overlap: float = 0.3,
+            min_gap: float = 0.25, max_gap: float = 1.5) -> dict:
     """Extract frames from one video with timer and motion selection, score both."""
     out = Path(out)
     results = {"video": str(video), "runs": {}}
@@ -106,18 +115,22 @@ def compare(video: str, out: str, max_side: int = 1600, fps: float = 3.0,
             shutil.rmtree(fdir)
         print(f"\n[{select}] extracting frames")
         m = frames.run(str(video), str(fdir), "reconstruction", fps=fps, max_side=max_side,
-                       select=select, motion_target=motion_target, min_overlap=min_overlap)
+                       select=select, motion_target=motion_target, min_overlap=min_overlap,
+                       min_gap_sec=min_gap, max_gap_sec=max_gap)
         print(f"[{select}] {m['kept']} frames, running COLMAP sparse on CPU")
         metrics = sparse_metrics(str(fdir), str(out / select / "colmap"), max_side)
         results["runs"][select] = {"kept": m["kept"], "dropped": m["dropped_reasons"],
-                                   **metrics}
+                                   **gap_stats(m), "triggers": m.get("triggers"),
+                                   "bridges": m.get("bridges"), **metrics}
     (out / "compare.json").write_text(json.dumps(results, indent=2))
     return results
 
 
 def print_table(results: dict):
     runs = results["runs"]
-    rows = [("frames", "frames"), ("registered", "registeredFrames"),
+    rows = [("frames", "frames"), ("frames per second", "framesPerSec"),
+            ("largest gap s", "largestGapSec"), ("gaps over 2 s", "gapsOver2s"),
+            ("registered", "registeredFrames"),
             ("registration ratio", "registrationRatio"),
             ("points", "triangulatedPoints"),
             ("reprojection error px", "meanReprojectionErrorPx"),
@@ -127,6 +140,9 @@ def print_table(results: dict):
     print("\n" + "".ljust(24) + "".join(n.rjust(12) for n in names))
     for label, key in rows:
         print(label.ljust(24) + "".join(str(runs[n][key]).rjust(12) for n in names))
+    m = runs.get("motion", {})
+    if m.get("triggers"):
+        print(f"\nmotion picks by trigger: {m['triggers']}, blurry bridges kept: {m['bridges']}")
 
 
 def main():
@@ -143,7 +159,9 @@ def main():
     c.add_argument("--max-side", type=int, default=1600)
     c.add_argument("--fps", type=float, default=3.0, help="timer mode rate")
     c.add_argument("--motion-target", type=float, default=0.08)
-    c.add_argument("--min-overlap", type=float, default=0.5)
+    c.add_argument("--min-overlap", type=float, default=0.3)
+    c.add_argument("--min-gap", type=float, default=0.25)
+    c.add_argument("--max-gap", type=float, default=1.5)
     a = p.parse_args()
 
     if a.cmd == "frames":
@@ -151,7 +169,8 @@ def main():
         r = sparse_metrics(a.frames_dir, work)
         print(json.dumps(r, indent=2))
     else:
-        r = compare(a.video, a.out, a.max_side, a.fps, a.motion_target, a.min_overlap)
+        r = compare(a.video, a.out, a.max_side, a.fps, a.motion_target, a.min_overlap,
+                    a.min_gap, a.max_gap)
         print_table(r)
         print(f"\nSaved {a.out}/compare.json")
 

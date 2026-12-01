@@ -93,29 +93,28 @@ def sample_sharpest(video_path: str, fps: float, max_side: int):
 
 
 def sample_by_motion(video_path: str, max_side: int, target: float = 0.08,
-                     min_overlap: float = 0.5, fallback_sec: float = 1.0,
-                     flow_width: int = 480):
+                     min_overlap: float = 0.3, min_gap_sec: float = 0.25,
+                     max_gap_sec: float = 1.5, flow_width: int = 480):
     """Pick a new frame once the camera has actually moved, not on a timer.
 
-    Corners found in the last picked frame are tracked with optical flow.
-    A new frame is picked when either
-      * their median shift reaches `target` (fraction of image width), or
-      * fewer than `min_overlap` of them are still tracked (view changed a lot).
-    Among the frames seen while approaching that point, the sharpest is kept.
-    Standing still adds no frames; moving fast adds them more often.
-    If a view has almost no trackable texture, it falls back to one frame
-    every `fallback_sec` seconds.
+    Corners found in the last picked frame are tracked with optical flow
+    (with a forward-backward check, so badly tracked points are dropped).
+    A new frame is picked when, at least `min_gap_sec` after the last pick:
+      * the tracked points' median shift reaches `target` (fraction of width), or
+      * fewer than `min_overlap` of them are still tracked (view changed a lot), or
+      * `max_gap_sec` has passed anyway. This covers a person walking in front
+        of the camera (points sit on them and show no movement) and blank walls
+        with nothing to track, so the video never gets long holes.
+    The sharpest frame seen near the trigger point is kept. Standing still
+    adds at most one frame per `max_gap_sec`.
     """
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise SystemExit(f"Could not open video: {video_path}")
     video_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    min_gap, max_gap = int(min_gap_sec * video_fps), int(max_gap_sec * video_fps)
     lk = dict(winSize=(21, 21), maxLevel=3,
               criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
-
-    track = None          # {"ref": pts at last pick, "cur": pts now, "n0": count at pick}
-    picks, buffer = [], []
-    prev_small, last_pick_idx, idx = None, 0, 0
 
     def start_tracking(small):
         pts = cv2.goodFeaturesToTrack(small, maxCorners=400, qualityLevel=0.01,
@@ -123,6 +122,11 @@ def sample_by_motion(video_path: str, max_side: int, target: float = 0.08,
         if pts is None or len(pts) < 20:
             return None
         return {"ref": pts, "cur": pts.copy(), "n0": len(pts)}
+
+    picks = []
+    track, prev_small = None, None
+    best_near = best_any = None      # sharpest frame near the trigger / since last pick
+    last_pick, idx = 0, 0
 
     while True:
         ok, frame = cap.read()
@@ -141,42 +145,87 @@ def sample_by_motion(video_path: str, max_side: int, target: float = 0.08,
                 "time": idx / video_fps, "sharpness": sharpness(gray)}
 
         if idx == 0:
-            picks.append({**cand, "flow_frac": 0.0, "overlap": 1.0})
+            picks.append({**cand, "flow_frac": 0.0, "overlap": 1.0, "trigger": "start"})
             track = start_tracking(small)
             prev_small, idx = small, idx + 1
             continue
 
+        shift, overlap = None, None
         if track is not None:
             nxt, st, _ = cv2.calcOpticalFlowPyrLK(prev_small, small, track["cur"], None, **lk)
-            good = st.ravel() == 1
+            back, st2, _ = cv2.calcOpticalFlowPyrLK(small, prev_small, nxt, None, **lk)
+            fb_err = np.linalg.norm((back - track["cur"]).reshape(-1, 2), axis=1)
+            good = (st.ravel() == 1) & (st2.ravel() == 1) & (fb_err < 1.0)
             track["ref"], track["cur"] = track["ref"][good], nxt[good]
-            n = len(track["cur"])
-            overlap = n / track["n0"]
-            shift = (float(np.median(np.linalg.norm(
-                (track["cur"] - track["ref"]).reshape(-1, 2), axis=1))) / small.shape[1]
-                if n >= 8 else 1.0)
-            info = {"flow_frac": round(shift, 4), "overlap": round(overlap, 3)}
-            if shift >= 0.6 * target or overlap < min_overlap + 0.15:
-                buffer.append({**cand, **info})
-            trigger = shift >= target or overlap < min_overlap
-        else:
-            info = {"flow_frac": None, "overlap": None}
-            buffer.append({**cand, **info})
-            trigger = (idx - last_pick_idx) >= fallback_sec * video_fps
+            overlap = len(track["cur"]) / track["n0"]
+            if len(track["cur"]) >= 8:
+                shift = float(np.median(np.linalg.norm(
+                    (track["cur"] - track["ref"]).reshape(-1, 2), axis=1))) / small.shape[1]
 
-        if trigger:
-            picks.append(max(buffer, key=lambda c: c["sharpness"]) if buffer
-                         else {**cand, **info})
-            buffer, last_pick_idx = [], idx
+        since = idx - last_pick
+        info = {"flow_frac": None if shift is None else round(shift, 4),
+                "overlap": None if overlap is None else round(overlap, 3)}
+        if since >= min_gap:
+            c = {**cand, **info}
+            if best_any is None or c["sharpness"] > best_any["sharpness"]:
+                best_any = c
+            near = shift is not None and shift >= 0.6 * target
+            if near and (best_near is None or c["sharpness"] > best_near["sharpness"]):
+                best_near = c
+
+        reason = None
+        if since >= min_gap:
+            if shift is not None and shift >= target:
+                reason = "motion"
+            elif overlap is not None and overlap < min_overlap:
+                reason = "overlap"
+            elif since >= max_gap:
+                reason = "max_gap"
+
+        if reason:
+            chosen = best_near if (reason != "max_gap" and best_near) else best_any
+            picks.append({**(chosen or {**cand, **info}), "trigger": reason})
+            best_near = best_any = None
+            last_pick = idx
             track = start_tracking(small)
-        elif track is None:
+        elif track is None or len(track["cur"]) < 8:
             track = start_tracking(small)   # texture came back into view
-            if track is not None:
-                buffer, last_pick_idx = [], idx
         prev_small, idx = small, idx + 1
 
     cap.release()
     return picks, video_fps, idx
+
+
+def keep_bridges(kept, dropped, max_gap_sec: float):
+    """Put back blurry frames that are the only thing filling a long gap.
+
+    Dropping every blurry frame can leave holes that break the reconstruction
+    into pieces. For any gap longer than max_gap_sec between kept frames, the
+    sharpest blurry frame inside it is restored and marked as a bridge.
+    """
+    blurry = sorted((f for f in dropped if f.get("dropped") == "blurry"),
+                    key=lambda f: f["time"])
+    if not blurry:
+        return kept, dropped
+    kept = sorted(kept, key=lambda f: f["time"])
+    times = [0.0] + [f["time"] for f in kept] + [float("inf")]
+    restored = []
+    for a, b in zip(times, times[1:]):
+        if b - a <= max_gap_sec:
+            continue
+        inside = [f for f in blurry if a < f["time"] < b]
+        if b == float("inf"):
+            inside = [f for f in inside if f["time"] - a > max_gap_sec]
+        if inside:
+            f = max(inside, key=lambda f: f["sharpness"])
+            f["bridge"] = True
+            restored.append(f)
+    for f in restored:
+        f.pop("dropped", None)
+    kept = sorted(kept + restored, key=lambda f: f["time"])
+    restored_ids = {id(f) for f in restored}
+    dropped = [f for f in dropped if id(f) not in restored_ids]
+    return kept, dropped
 
 
 def filter_quality(frames, blur_ratio: float, dark: float, bright: float):
@@ -228,8 +277,9 @@ def save(frames, dropped, out_dir: Path, meta: dict):
             "time_sec": round(f["time"], 2),
             "sharpness": round(f["sharpness"], 1),
             "brightness": round(f["brightness"], 1),
-            **({"flow_frac": f["flow_frac"], "overlap": f["overlap"]}
-               if "flow_frac" in f else {}),
+            **({"flow_frac": f["flow_frac"], "overlap": f["overlap"],
+                "trigger": f.get("trigger")} if "flow_frac" in f else {}),
+            **({"bridge": True} if f.get("bridge") else {}),
         })
 
     manifest = {
@@ -241,6 +291,11 @@ def save(frames, dropped, out_dir: Path, meta: dict):
             for r in sorted({d["dropped"] for d in dropped})
         },
         "frames": records,
+        "dropped_frames": [
+            {"source_frame": d["index"], "time_sec": round(d["time"], 2),
+             "reason": d["dropped"], "sharpness": round(d["sharpness"], 1)}
+            for d in sorted(dropped, key=lambda d: d["index"])
+        ],
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     return manifest
@@ -250,7 +305,8 @@ def run(video: str, out: str, mode: str, fps: float | None = None,
         max_side: int = 1600, blur_ratio: float = 0.4,
         dark: float = 35, bright: float = 225, dup_dist: int = 10,
         select: str = "time", motion_target: float = 0.08,
-        min_overlap: float = 0.5) -> dict:
+        min_overlap: float = 0.3, min_gap_sec: float = 0.25,
+        max_gap_sec: float = 1.5) -> dict:
     """Run the whole pipeline. Importable from other modules.
 
     select="time" keeps the sharpest frame in each 1/fps window (default).
@@ -262,17 +318,23 @@ def run(video: str, out: str, mode: str, fps: float | None = None,
 
     if select == "motion":
         sampled, video_fps, total = sample_by_motion(video, max_side, motion_target,
-                                                     min_overlap)
+                                                     min_overlap, min_gap_sec, max_gap_sec)
     else:
         sampled, video_fps, total = sample_sharpest(video, fps, max_side)
     kept, dropped = filter_quality(sampled, blur_ratio, dark, bright)
+    if select == "motion":
+        kept, dropped = keep_bridges(kept, dropped, max_gap_sec)
     if mode == "listing":
         kept, dups = remove_duplicates(kept, dup_dist)
         dropped += dups
 
     meta = {"video": str(video), "mode": mode, "select": select,
             "sample_fps": fps if select == "time" else None,
-            **({"motion_target": motion_target, "min_overlap": min_overlap}
+            **({"motion_target": motion_target, "min_overlap": min_overlap,
+                "min_gap_sec": min_gap_sec, "max_gap_sec": max_gap_sec,
+                "triggers": {t: sum(f.get("trigger") == t for f in sampled)
+                             for t in ["start", "motion", "overlap", "max_gap"]},
+                "bridges": sum(bool(f.get("bridge")) for f in kept)}
                if select == "motion" else {}),
             "video_fps": round(video_fps, 2), "video_frames": total,
             "sampled": len(sampled)}
@@ -299,13 +361,17 @@ def main():
                         "when the camera has moved enough (for reconstruction)")
     p.add_argument("--motion-target", type=float, default=0.08,
                    help="motion: pick when tracked points shift this fraction of width")
-    p.add_argument("--min-overlap", type=float, default=0.5,
+    p.add_argument("--min-overlap", type=float, default=0.3,
                    help="motion: also pick when fewer than this share of points survive")
+    p.add_argument("--min-gap", type=float, default=0.25,
+                   help="motion: never pick frames closer than this many seconds")
+    p.add_argument("--max-gap", type=float, default=1.5,
+                   help="motion: always pick at least one frame per this many seconds")
     a = p.parse_args()
 
     m = run(a.video, a.out, a.mode, a.fps, a.max_side,
             a.blur_ratio, a.dark, a.bright, a.dup_dist,
-            a.select, a.motion_target, a.min_overlap)
+            a.select, a.motion_target, a.min_overlap, a.min_gap, a.max_gap)
     print(f"{m['video_frames']} video frames -> {m['sampled']} sampled -> "
           f"{m['kept']} kept. Dropped: {m['dropped_reasons'] or 'none'}")
     print(f"Saved to {a.out}/ (see manifest.json)")
