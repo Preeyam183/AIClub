@@ -12,8 +12,10 @@ Each frame gets a score from:
   * exposure   -> best near middle brightness
 minus a person penalty (CLIP "is there a person / arm / hand in this photo").
 
-For each room it takes the top N, skipping picks that are too similar or too
-close in time to one already chosen, and dropping anything below --min-score.
+Picks are made best-first across all rooms, up to N per room. A frame is
+skipped if it shows the same view as any photo already picked, in any room
+(image hash or CLIP similarity), or is within --min-gap of a pick in its own
+room. Anything below --min-score is dropped.
 A room with no good frame gets no photo rather than a bad one.
 
 Output (in the frames folder):
@@ -141,7 +143,7 @@ class ClipQuality:
             return m / m.norm()
 
     def score(self, images) -> list[dict]:
-        """images: list of PIL images -> [{"person": p, "wide": p}, ...]"""
+        """images: list of PIL images -> [{"person": p, "wide": p, "emb": vector}, ...]"""
         torch = self.torch
         with torch.no_grad():
             inp = self.proc(images=images, return_tensors="pt").to(self.device)
@@ -153,6 +155,8 @@ class ClipQuality:
                 p = logits.softmax(dim=1)[:, 0].cpu().numpy()
                 for i, v in enumerate(p):
                     out[i][name] = float(v)
+            for i, v in enumerate(e.cpu().numpy()):
+                out[i]["emb"] = v           # unit-length CLIP embedding, for duplicate checks
         return out
 
 
@@ -185,7 +189,8 @@ def contact_sheet(picks, folder: Path, out: Path, thumb_w: int = 360):
 
 def run(frames_dir: str, per_room: int = 2, min_score: float = 0.45,
         min_gap_sec: float = 5.0, max_similar: int = 16, use_clip: bool = True,
-        rooms_file: str = "rooms.json", batch: int = 16, quality=None) -> dict:
+        rooms_file: str = "rooms.json", batch: int = 16, quality=None,
+        max_clip_sim: float = 0.92) -> dict:
     from PIL import Image
 
     folder = Path(frames_dir)
@@ -233,30 +238,52 @@ def run(frames_dir: str, per_room: int = 2, min_score: float = 0.45,
                        "parts": {k: round(v, 3) for k, v in parts.items()},
                        "person": round(cs["person"], 3),
                        "tilt_deg": None if tilt is None else round(tilt, 1),
-                       "hash": dhash(img)})
+                       "hash": dhash(img), "emb": cs.get("emb")})
 
     out_dir = folder / "listing"
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir()
 
+    def too_close(c, k):
+        """Same view as an existing pick? Checked across rooms, so the dining
+        table can't appear once as 'kitchen' and again as 'dining area'."""
+        if c["room"] == k["room"] and abs(c["time_sec"] - k["time_sec"]) < min_gap_sec:
+            return "time"
+        if hamming(c["hash"], k["hash"]) <= max_similar:
+            return "hash"
+        if c["emb"] is not None and k["emb"] is not None and \
+                float(np.dot(c["emb"], k["emb"])) >= max_clip_sim:
+            return "clip"
+        return None
+
+    # Best photos first across all rooms, so a strong photo isn't blocked by a
+    # weaker near-duplicate that happened to be in a room processed earlier.
+    chosen, per_room_count, dup_skips = [], {}, []
+    for c in sorted(scored, key=lambda s: -s["score"]):
+        if c["score"] < min_score or per_room_count.get(c["room"], 0) >= per_room:
+            continue
+        clash = next(((k, why) for k in chosen if (why := too_close(c, k))), None)
+        if clash:
+            k, why = clash
+            if k["room"] != c["room"]:
+                dup_skips.append({"file": c["file"], "room": c["room"],
+                                  "same_view_as": k["file"], "picked_as": k["room"],
+                                  "check": why})
+            continue
+        chosen.append(c)
+        per_room_count[c["room"]] = per_room_count.get(c["room"], 0) + 1
+
     picks, skipped_rooms = [], []
     rooms_seen = sorted({s["room"] for s in scored},
                         key=lambda r: ROOM_ORDER.index(r) if r in ROOM_ORDER else 99)
     for room in rooms_seen:
-        cands = sorted((s for s in scored if s["room"] == room), key=lambda s: -s["score"])
-        chosen = []
-        for c in cands:
-            if len(chosen) >= per_room or c["score"] < min_score:
-                break
-            if any(abs(c["time_sec"] - k["time_sec"]) < min_gap_sec or
-                   hamming(c["hash"], k["hash"]) <= max_similar for k in chosen):
-                continue
-            chosen.append(c)
-        if not chosen:
+        cands = [s for s in scored if s["room"] == room]
+        mine = sorted((c for c in chosen if c["room"] == room), key=lambda c: -c["score"])
+        if not mine:
             skipped_rooms.append({"room": room, "candidates": len(cands),
-                                  "best_score": cands[0]["score"] if cands else None})
-        for n, c in enumerate(chosen, 1):
+                                  "best_score": max(s["score"] for s in cands) if cands else None})
+        for n, c in enumerate(mine, 1):
             name = f"{room.replace(' ', '_')}_{n}.jpg"
             shutil.copy2(folder / c["file"], out_dir / name)
             picks.append({"output": name, "source": c["file"], "room": room,
@@ -266,7 +293,9 @@ def run(frames_dir: str, per_room: int = 2, min_score: float = 0.45,
 
     result = {"frames_dir": str(folder), "per_room": per_room, "min_score": min_score,
               "weights": WEIGHTS, "person_penalty": PERSON_PENALTY, "clip": use_clip,
-              "picks": picks, "rooms_without_a_good_photo": skipped_rooms}
+              "max_clip_sim": max_clip_sim, "picks": picks,
+              "rooms_without_a_good_photo": skipped_rooms,
+              "cross_room_duplicates_skipped": dup_skips}
     (out_dir / "listing.json").write_text(json.dumps(result, indent=2))
     contact_sheet(picks, out_dir, out_dir / "contact_sheet.jpg")
     return result
@@ -279,22 +308,28 @@ def main():
     p.add_argument("--min-score", type=float, default=0.45,
                    help="frames below this are never picked")
     p.add_argument("--min-gap", type=float, default=5.0,
-                   help="picks in one room must be at least this many seconds apart")
+                   help="picks in the same room must be at least this many seconds apart")
     p.add_argument("--max-similar", type=int, default=16,
                    help="hash distance at or below this counts as too similar")
+    p.add_argument("--max-clip-sim", type=float, default=0.92,
+                   help="CLIP similarity at or above this counts as the same view, "
+                        "checked across all rooms (lower = stricter)")
     p.add_argument("--no-clip", action="store_true",
                    help="skip CLIP person and wide-view checks")
     p.add_argument("--rooms-file", default="rooms.json")
     a = p.parse_args()
 
     r = run(a.frames_dir, a.per_room, a.min_score, a.min_gap, a.max_similar,
-            not a.no_clip, a.rooms_file)
+            not a.no_clip, a.rooms_file, max_clip_sim=a.max_clip_sim)
     print(f"\nPicked {len(r['picks'])} photos:")
     for pk in r["picks"]:
         pt = pk["parts"]
         print(f"  {pk['output']:<18} {pk['source']} {pk['time_sec']:6.1f}s  "
               f"score {pk['score']:.2f}  wide {pt['wide']:.2f}  level {pt['level']:.2f}  "
               f"person {pk['person']:.2f}")
+    for d in r["cross_room_duplicates_skipped"]:
+        print(f"  skipped {d['file']} as {d['room']}: same view as {d['same_view_as']} "
+              f"(already picked as {d['picked_as']}, {d['check']} check)")
     for s in r["rooms_without_a_good_photo"]:
         print(f"  no photo for {s['room']} (best score {s['best_score']}, "
               f"{s['candidates']} candidates)")
