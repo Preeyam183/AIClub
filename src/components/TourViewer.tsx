@@ -3,10 +3,37 @@ import {
   AmbientLight, Box3, Color, DirectionalLight, HemisphereLight, LoadingManager,
   Mesh, PerspectiveCamera, Scene, Sphere, Texture, Vector3, WebGLRenderer,
 } from 'three';
-import type { Material, Object3D } from 'three';
+import type { Material, MeshStandardMaterial, Object3D } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { TourAsset } from '../lib/tours';
+import { extractSceneFacts } from '../lib/sceneFacts';
+import type { SceneFacts } from '../lib/sceneFacts';
+
+type Tagged = { id: string; kind: 'room' | 'object'; node: Object3D; meshes: Mesh[] };
+type RoomLabel = { id: string; label: string; position: Vector3 };
+
+/** Rooms and objects tagged in the GLB, each with its own meshes (rooms exclude their furniture). */
+function collectTagged(root: Object3D): Tagged[] {
+  const tagged: Tagged[] = [];
+  root.traverse(node => {
+    const kind = node.userData?.kind;
+    if (kind !== 'room' && kind !== 'object') return;
+    const meshes: Mesh[] = [];
+    const walk = (child: Object3D) => {
+      if (child !== node && child.userData?.kind) return; // furniture inside a room belongs to itself
+      if (child instanceof Mesh) meshes.push(child);
+      child.children.forEach(walk);
+    };
+    walk(node);
+    // Give each tagged mesh its own material so highlighting one piece doesn't tint shared ones.
+    for (const mesh of meshes) mesh.material = [mesh.material].flat()[0].clone();
+    tagged.push({ id: String(node.userData.id || node.name), kind, node, meshes });
+  });
+  return tagged;
+}
+
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function disposeScene(scene: Object3D) {
   const materials = new Set<Material>();
@@ -29,12 +56,25 @@ function disposeScene(scene: Object3D) {
 }
 
 export default function TourViewer({
-  asset, onReady,
-}: { asset: TourAsset; onReady?: (revisionId: string) => void }) {
+  asset, onReady, onFacts, highlight = [],
+}: {
+  asset: TourAsset;
+  onReady?: (revisionId: string) => void;
+  /** Measured rooms and furniture, reported once per loaded tour. */
+  onFacts?: (facts: SceneFacts) => void;
+  /** Room/object ids to light up and pan to (from the assistant's answer). */
+  highlight?: string[];
+}) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const control = useRef<OrbitControls | null>(null);
+  const factsCallback = useRef(onFacts);
+  factsCallback.current = onFacts;
+  const highlighter = useRef<((ids: string[]) => void) | null>(null);
+  const labelNodes = useRef(new Map<string, HTMLSpanElement>());
+  const [labels, setLabels] = useState<{ id: string; label: string }[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const highlightKey = highlight.join('|');
   const instructionsId = useId();
   const { revisionId, glbUrl } = asset;
 
@@ -71,7 +111,24 @@ export default function TourViewer({
     key.position.set(0.5, 2, 1.5);
     scene.add(key);
 
-    const render = () => renderer.render(scene, camera);
+    let roomLabels: RoomLabel[] = [];
+    const projected = new Vector3();
+    const placeLabels = () => {
+      const width = frame.clientWidth;
+      const height = frame.clientHeight;
+      for (const { id, position } of roomLabels) {
+        const node = labelNodes.current.get(id);
+        if (!node) continue;
+        projected.copy(position).project(camera);
+        const visible = projected.z < 1 && Math.abs(projected.x) <= 1.05 && Math.abs(projected.y) <= 1.05;
+        node.style.opacity = visible ? '' : '0';
+        node.style.transform = `translate(-50%, -50%) translate(${((projected.x + 1) / 2) * width}px, ${((1 - projected.y) / 2) * height}px)`;
+      }
+    };
+    const render = () => {
+      renderer.render(scene, camera);
+      placeLabels();
+    };
     controls.addEventListener('change', render);
     const resize = () => {
       const width = Math.max(frame.clientWidth, 1);
@@ -123,6 +180,9 @@ export default function TourViewer({
         return;
       }
 
+      const facts = extractSceneFacts(model.scene);
+      const tagged = collectTagged(model.scene);
+
       const bounds = new Box3().setFromObject(model.scene).getBoundingSphere(new Sphere());
       if (!Number.isFinite(bounds.radius) || bounds.radius <= 0) {
         disposeScene(model.scene);
@@ -145,8 +205,52 @@ export default function TourViewer({
       controls.update();
       controls.saveState();
       controls.enabled = true;
+
+      model.scene.updateMatrixWorld(true);
+      roomLabels = tagged.filter(t => t.kind === 'room').map(t => {
+        const floor = t.node.getObjectByName('floor') ?? t.node;
+        const center = new Box3().setFromObject(floor).getCenter(new Vector3());
+        return { id: t.id, label: String(t.node.userData.label || t.id), position: center };
+      });
+      setLabels(roomLabels.map(({ id, label }) => ({ id, label })));
+
+      let animation = 0;
+      highlighter.current = (ids: string[]) => {
+        const on = new Set(ids);
+        for (const t of tagged) {
+          const active = on.has(t.id);
+          for (const mesh of t.meshes) {
+            const material = mesh.material as MeshStandardMaterial;
+            if (!material.emissive) continue;
+            material.emissive.set(active ? (t.kind === 'room' ? '#8fcf5c' : '#ff9d2e') : '#000000');
+            material.emissiveIntensity = active ? (t.kind === 'room' ? 0.32 : 0.6) : 0;
+          }
+        }
+        for (const [id, node] of labelNodes.current) node.classList.toggle('active', on.has(id));
+        const focus = new Box3();
+        for (const t of tagged) if (on.has(t.id)) focus.expandByObject(t.node);
+        cancelAnimationFrame(animation);
+        if (focus.isEmpty()) { render(); return; }
+        const goal = focus.getCenter(new Vector3());
+        const start = controls.target.clone();
+        const offset = camera.position.clone().sub(start);
+        const began = performance.now();
+        const step = (now: number) => {
+          const t = reducedMotion() ? 1 : Math.min(1, (now - began) / 500);
+          const eased = 1 - (1 - t) ** 3;
+          controls.target.lerpVectors(start, goal, eased);
+          camera.position.copy(controls.target).add(offset);
+          controls.update();
+          render();
+          if (t < 1) animation = requestAnimationFrame(step);
+        };
+        animation = requestAnimationFrame(step);
+      };
+      abort.signal.addEventListener('abort', () => cancelAnimationFrame(animation));
+
       render();
       setStatus('ready');
+      factsCallback.current?.(facts);
       onReady?.(revisionId);
     }
     void load().catch(() => {
@@ -155,6 +259,7 @@ export default function TourViewer({
 
     return () => {
       abort.abort();
+      highlighter.current = null;
       control.current = null;
       observer.disconnect();
       element.removeEventListener('keydown', onKeyDown);
@@ -166,10 +271,19 @@ export default function TourViewer({
     };
   }, [glbUrl, onReady, revisionId]);
 
+  useEffect(() => {
+    if (status === 'ready') highlighter.current?.(highlightKey ? highlightKey.split('|') : []);
+  }, [highlightKey, status]);
+
   return <div className="tour-viewer">
     <div className="tour-canvas-frame" ref={container} hidden={status === 'error'}>
       <canvas ref={canvas} tabIndex={status === 'ready' ? 0 : -1}
-        aria-label="Interactive 3D room" aria-describedby={instructionsId} />
+        aria-label="Interactive 3D tour" aria-describedby={instructionsId} />
+      {status === 'ready' && labels.length > 0 && <div className="tour-labels" aria-hidden="true">
+        {labels.map(({ id, label }) => <span key={id} className="tour-label" ref={node => {
+          if (node) labelNodes.current.set(id, node); else labelNodes.current.delete(id);
+        }}>{label}</span>)}
+      </div>}
       {status === 'loading' && <p className="tour-canvas-status" role="status">Loading 3D tour…</p>}
     </div>
     {status === 'error' && <p className="tour-feedback" role="alert">The 3D tour couldn’t open on this device. The listing photos are still available.</p>}
@@ -177,7 +291,7 @@ export default function TourViewer({
       <div className="tour-actions" role="group" aria-label="3D view controls">
         <button type="button" className="button secondary" onClick={() => control.current?.dollyIn(0.83)}>Zoom in</button>
         <button type="button" className="button secondary" onClick={() => control.current?.dollyOut(0.83)}>Zoom out</button>
-        <button type="button" className="button secondary" onClick={() => control.current?.reset()}>Reset view</button>
+        <button type="button" className="button secondary" onClick={() => { control.current?.reset(); }}>Reset view</button>
       </div>
       <p className="tour-help" id={instructionsId}>Drag or use arrow keys to rotate. Use two fingers or Shift + arrow keys to pan. Pinch or use + and − to zoom.</p>
     </>}

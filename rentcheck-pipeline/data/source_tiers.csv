@@ -1,0 +1,21 @@
+tier,source,domain,kind,why_this_tier,how_we_use_it
+1,Rutgers IPO - Faculty & Staff Housing,ipo.rutgers.edu,official,Rutgers sets and publishes the price itself,Listing rows + benchmark
+1,Rutgers On-Campus Housing rates,ruoncampus.rutgers.edu,official,Board-of-Governors-approved rates published by Rutgers,Benchmark only (not market listings)
+1,Premier Properties of New Brunswick (own site),premierpropertiesofnewbrunswick.com,first-party landlord,The landlord's own price list,Listing rows
+1,The Standard (Landmark),thestandardnewbrunswick.landmark-properties.com,first-party landlord,Property manager's own floor-plan pricing,Listing rows
+1,RentCast API,api.rentcast.io,licensed data API,Paid licensed listing data with a clear terms of use,Automated pull (pipeline)
+1,HUD Fair Market Rents / Census ACS,huduser.gov / census.gov,government,Official statistics,Benchmark only
+2,Rutgers Off-Campus Housing (CollegePads),offcampushousing.rutgers.edu / rentcollegepads.com,school-partnered directory,Rutgers' official listing channel; landlords post themselves but Rutgers does not verify each unit,Listing rows
+2,Places4Students (Rutgers),places4students.com,school-partnered directory,Student-housing directory partnered with schools; landlord-posted,Listing rows (ask permission for bulk use)
+2,RentCafe,rentcafe.com,manager-fed platform,Yardi platform fed by the property manager's own system ("Verified Community"),Listing rows
+3,Apartments.com,apartments.com,marketplace,Large marketplace; mostly managers but also owners; prices are often 'starting at',Link + record by hand; never scrape
+3,ForRent.com,forrent.com,marketplace,Large marketplace; teaser prices and specials,Link + record by hand; never scrape
+3,Redfin,redfin.com,marketplace,Marketplace aggregating rentals; can lag,Link + record by hand; never scrape
+3,Trulia,trulia.com,marketplace,Zillow-owned marketplace; can lag,Link + record by hand; never scrape
+3,University Living,universityliving.com,booking aggregator,Third-party student-housing booking site,Link + record by hand
+4,Reddit (r/rutgers),reddit.com,peer posts,Real student sublets but nobody verifies them,Official API only; usernames dropped
+4,Facebook groups (shared with consent),facebook.com,peer posts,Real student sublets; most scam attempts show up here,Only posts shared via our form or copied by the team
+4,Team sheet / survey,Google Sheet,peer posts,Real prices people paid; self-reported,Training data; internal only
+5,Craigslist,craigslist.org,unmoderated,No verification and frequent rental scams; terms ban scraping,Don't use for prices
+5,Copy-paste mirror sites,e.g. thebeachestates.com,unverified,Re-post listings from other sites; can't tell who the landlord is,Don't use; scam-detector examples only
+5,Any post asking for a deposit before a viewing (Zelle/wire/gift card),any,scam signal,Classic rental scam pattern,Label as scam example; never show as a listing

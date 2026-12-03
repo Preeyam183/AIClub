@@ -1,21 +1,32 @@
 import type { Filters, Listing } from '../types';
+import { pricePerBed, tierOf } from './sources';
 
-export const defaultFilters: Filters = { query: '', type: 'All places', maxPrice: '', beds: '', moveIn: '', furnished: false, pets: false, sort: 'recommended' };
+export const defaultFilters: Filters = { query: '', type: 'All places', maxPrice: '', beds: '', moveIn: '', furnished: false, pets: false, sort: 'recommended', origin: 'all', maxTier: '' };
 export const money = (value: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(value);
 export const dateLabel = (value: string) => new Date(`${value.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-export const bedroomLabel = (beds: number) => beds === 0 ? 'Studio' : `${beds} bed${beds > 1 ? 's' : ''}`;
+export const bedroomLabel = (beds: number) => beds < 0 ? 'Beds not listed' : beds === 0 ? 'Studio' : `${beds} bed${beds > 1 ? 's' : ''}`;
+
+const SORTS: Record<string, (a: Listing, b: Listing) => number> = {
+  'price-asc': (a, b) => a.price - b.price,
+  'price-desc': (a, b) => b.price - a.price,
+  'per-bed': (a, b) => (pricePerBed(a) ?? Infinity) - (pricePerBed(b) ?? Infinity),
+  reliable: (a, b) => tierOf(a) - tierOf(b) || new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+};
+const newest = (a: Listing, b: Listing) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
 
 export function filterListings(listings: Listing[], filters: Filters): Listing[] {
   const query = filters.query.trim().toLowerCase();
   return listings.filter(item => item.status === 'published')
-    .filter(item => !query || [item.title, item.city, item.state, item.neighborhood, item.address].some(value => value.toLowerCase().includes(query)))
+    .filter(item => !query || [item.title, item.city, item.state, item.neighborhood, item.address, item.source?.name ?? ''].some(value => value.toLowerCase().includes(query)))
     .filter(item => filters.type === 'All places' || item.listing_type === filters.type)
     .filter(item => !filters.maxPrice || item.price <= Number(filters.maxPrice))
     .filter(item => !filters.beds || (filters.beds === '3' ? item.beds >= 3 : item.beds === Number(filters.beds)))
     .filter(item => !filters.moveIn || (item.available_from <= filters.moveIn && (!item.available_to || item.available_to >= filters.moveIn)))
     .filter(item => !filters.furnished || item.amenities.includes('Furnished'))
     .filter(item => !filters.pets || item.amenities.includes('Pet friendly'))
-    .sort((a, b) => filters.sort === 'price-asc' ? a.price - b.price : filters.sort === 'price-desc' ? b.price - a.price : new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    .filter(item => !filters.origin || filters.origin === 'all' || (filters.origin === 'market') === Boolean(item.source))
+    .filter(item => !filters.maxTier || tierOf(item) <= Number(filters.maxTier))
+    .sort(SORTS[filters.sort] ?? newest);
 }
 
 export function validateListing(listing: Pick<Listing, 'price' | 'beds' | 'baths' | 'sqft' | 'available_from' | 'available_to'>): string | null {

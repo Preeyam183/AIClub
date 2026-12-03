@@ -1,0 +1,162 @@
+[
+ {
+  "tier": 1,
+  "source": "Rutgers IPO - Faculty & Staff Housing",
+  "domain": "ipo.rutgers.edu",
+  "kind": "official",
+  "why_this_tier": "Rutgers sets and publishes the price itself",
+  "how_we_use_it": "Listing rows + benchmark"
+ },
+ {
+  "tier": 1,
+  "source": "Rutgers On-Campus Housing rates",
+  "domain": "ruoncampus.rutgers.edu",
+  "kind": "official",
+  "why_this_tier": "Board-of-Governors-approved rates published by Rutgers",
+  "how_we_use_it": "Benchmark only (not market listings)"
+ },
+ {
+  "tier": 1,
+  "source": "Premier Properties of New Brunswick (own site)",
+  "domain": "premierpropertiesofnewbrunswick.com",
+  "kind": "first-party landlord",
+  "why_this_tier": "The landlord's own price list",
+  "how_we_use_it": "Listing rows"
+ },
+ {
+  "tier": 1,
+  "source": "The Standard (Landmark)",
+  "domain": "thestandardnewbrunswick.landmark-properties.com",
+  "kind": "first-party landlord",
+  "why_this_tier": "Property manager's own floor-plan pricing",
+  "how_we_use_it": "Listing rows"
+ },
+ {
+  "tier": 1,
+  "source": "RentCast API",
+  "domain": "api.rentcast.io",
+  "kind": "licensed data API",
+  "why_this_tier": "Paid licensed listing data with a clear terms of use",
+  "how_we_use_it": "Automated pull (pipeline)"
+ },
+ {
+  "tier": 1,
+  "source": "HUD Fair Market Rents / Census ACS",
+  "domain": "huduser.gov / census.gov",
+  "kind": "government",
+  "why_this_tier": "Official statistics",
+  "how_we_use_it": "Benchmark only"
+ },
+ {
+  "tier": 2,
+  "source": "Rutgers Off-Campus Housing (CollegePads)",
+  "domain": "offcampushousing.rutgers.edu / rentcollegepads.com",
+  "kind": "school-partnered directory",
+  "why_this_tier": "Rutgers' official listing channel; landlords post themselves but Rutgers does not verify each unit",
+  "how_we_use_it": "Listing rows"
+ },
+ {
+  "tier": 2,
+  "source": "Places4Students (Rutgers)",
+  "domain": "places4students.com",
+  "kind": "school-partnered directory",
+  "why_this_tier": "Student-housing directory partnered with schools; landlord-posted",
+  "how_we_use_it": "Listing rows (ask permission for bulk use)"
+ },
+ {
+  "tier": 2,
+  "source": "RentCafe",
+  "domain": "rentcafe.com",
+  "kind": "manager-fed platform",
+  "why_this_tier": "Yardi platform fed by the property manager's own system (Verified Community)",
+  "how_we_use_it": "Listing rows"
+ },
+ {
+  "tier": 3,
+  "source": "Apartments.com",
+  "domain": "apartments.com",
+  "kind": "marketplace",
+  "why_this_tier": "Large marketplace; mostly managers but also owners; prices are often 'starting at'",
+  "how_we_use_it": "Link + record by hand; never scrape"
+ },
+ {
+  "tier": 3,
+  "source": "ForRent.com",
+  "domain": "forrent.com",
+  "kind": "marketplace",
+  "why_this_tier": "Large marketplace; teaser prices and specials",
+  "how_we_use_it": "Link + record by hand; never scrape"
+ },
+ {
+  "tier": 3,
+  "source": "Redfin",
+  "domain": "redfin.com",
+  "kind": "marketplace",
+  "why_this_tier": "Marketplace aggregating rentals; can lag",
+  "how_we_use_it": "Link + record by hand; never scrape"
+ },
+ {
+  "tier": 3,
+  "source": "Trulia",
+  "domain": "trulia.com",
+  "kind": "marketplace",
+  "why_this_tier": "Zillow-owned marketplace; can lag",
+  "how_we_use_it": "Link + record by hand; never scrape"
+ },
+ {
+  "tier": 3,
+  "source": "University Living",
+  "domain": "universityliving.com",
+  "kind": "booking aggregator",
+  "why_this_tier": "Third-party student-housing booking site",
+  "how_we_use_it": "Link + record by hand"
+ },
+ {
+  "tier": 4,
+  "source": "Reddit (r/rutgers)",
+  "domain": "reddit.com",
+  "kind": "peer posts",
+  "why_this_tier": "Real student sublets but nobody verifies them",
+  "how_we_use_it": "Official API only; usernames dropped"
+ },
+ {
+  "tier": 4,
+  "source": "Facebook groups (shared with consent)",
+  "domain": "facebook.com",
+  "kind": "peer posts",
+  "why_this_tier": "Real student sublets; most scam attempts show up here",
+  "how_we_use_it": "Only posts shared via our form or copied by the team"
+ },
+ {
+  "tier": 4,
+  "source": "Team sheet / survey",
+  "domain": "Google Sheet",
+  "kind": "peer posts",
+  "why_this_tier": "Real prices people paid; self-reported",
+  "how_we_use_it": "Training data; internal only"
+ },
+ {
+  "tier": 5,
+  "source": "Craigslist",
+  "domain": "craigslist.org",
+  "kind": "unmoderated",
+  "why_this_tier": "No verification and frequent rental scams; terms ban scraping",
+  "how_we_use_it": "Don't use for prices"
+ },
+ {
+  "tier": 5,
+  "source": "Copy-paste mirror sites",
+  "domain": "e.g. thebeachestates.com",
+  "kind": "unverified",
+  "why_this_tier": "Re-post listings from other sites; can't tell who the landlord is",
+  "how_we_use_it": "Don't use; scam-detector examples only"
+ },
+ {
+  "tier": 5,
+  "source": "Any post asking for a deposit before a viewing (Zelle/wire/gift card)",
+  "domain": "any",
+  "kind": "scam signal",
+  "why_this_tier": "Classic rental scam pattern",
+  "how_we_use_it": "Label as scam example; never show as a listing"
+ }
+]
