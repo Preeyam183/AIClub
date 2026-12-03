@@ -1,0 +1,111 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+/* shadcn-style tokens so 21st.dev / shadcn components drop in and match */
+:root {
+  --radius: 0.75rem;
+  --background: oklch(0.985 0.004 80);
+  --foreground: oklch(0.2 0.01 30);
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.5 0.19 25);          /* brick red */
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.95 0.008 70);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.955 0.006 70);
+  --muted-foreground: oklch(0.48 0.012 40);
+  --accent: oklch(0.94 0.02 30);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.55 0.2 27);
+  --border: oklch(0.9 0.008 60);
+  --input: oklch(0.9 0.008 60);
+  --ring: oklch(0.5 0.19 25);
+  --good: oklch(0.52 0.12 155);
+  --warn: oklch(0.62 0.14 70);
+  /* chart tokens: used by the listing rail (Open pill, Front/Details toggle) */
+  --chart-1: oklch(0.86 0.09 65);
+  --chart-2: oklch(0.6 0.17 30);
+  --chart-3: oklch(0.55 0.12 155);
+  --chart-4: oklch(0.7 0.14 70);
+  --chart-5: oklch(0.45 0.1 260);
+}
+.dark {
+  --background: oklch(0.17 0.008 30);
+  --foreground: oklch(0.96 0.005 70);
+  --card: oklch(0.21 0.008 30);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.21 0.008 30);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.66 0.17 25);
+  --primary-foreground: oklch(0.15 0 0);
+  --secondary: oklch(0.26 0.008 30);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.25 0.008 30);
+  --muted-foreground: oklch(0.7 0.01 60);
+  --accent: oklch(0.28 0.02 30);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.65 0.2 27);
+  --border: oklch(0.3 0.008 30);
+  --input: oklch(0.32 0.008 30);
+  --ring: oklch(0.66 0.17 25);
+  --good: oklch(0.72 0.13 155);
+  --warn: oklch(0.78 0.13 75);
+  --chart-1: oklch(0.55 0.13 45);
+  --chart-2: oklch(0.6 0.17 30);
+  --chart-3: oklch(0.6 0.12 155);
+  --chart-4: oklch(0.7 0.14 70);
+  --chart-5: oklch(0.55 0.1 260);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --background: oklch(0.17 0.008 30); --foreground: oklch(0.96 0.005 70);
+    --card: oklch(0.21 0.008 30); --popover: oklch(0.21 0.008 30);
+    --primary: oklch(0.66 0.17 25); --primary-foreground: oklch(0.15 0 0);
+    --secondary: oklch(0.26 0.008 30); --muted: oklch(0.25 0.008 30); --muted-foreground: oklch(0.7 0.01 60);
+    --accent: oklch(0.28 0.02 30); --border: oklch(0.3 0.008 30); --input: oklch(0.32 0.008 30);
+    --ring: oklch(0.66 0.17 25); --good: oklch(0.72 0.13 155); --warn: oklch(0.78 0.13 75);
+  }
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-display-face), ui-serif, Georgia, serif;
+}
+
+@layer base {
+  * { border-color: var(--color-border); }
+  body { background: var(--color-background); color: var(--color-foreground); font-family: var(--font-sans); }
+  ::selection { background: color-mix(in oklch, var(--color-primary) 25%, transparent); }
+}
