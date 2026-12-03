@@ -12,6 +12,8 @@ Each frame gets a score from:
   * exposure   -> best near middle brightness
 minus a person penalty (CLIP "is there a person / arm / hand in this photo").
 
+Dining area frames count as kitchen (--no-merge to keep them apart), since a
+dining table often gets labeled both ways and would otherwise show up twice.
 Picks are made best-first across all rooms, up to N per room. A frame is
 skipped if it shows the same view as any photo already picked, in any room
 (image hash or CLIP similarity), or is within --min-gap of a pick in its own
@@ -41,6 +43,11 @@ import numpy as np
 ROOM_ORDER = ["living room", "bedroom", "kitchen", "dining area", "bathroom",
               "closet", "balcony", "hallway", "entrance", "other"]
 SKIP_ROOMS = {"unsure", "none"}
+# Rooms shown together in a listing. Dining tables are often labeled "kitchen"
+# in some frames and "dining area" in others, which gave two photos of the same
+# table. Merging them means the kitchen slot gets the best kitchen and dining
+# views without repeating one.
+MERGE_ROOMS = {"dining area": "kitchen"}
 
 WEIGHTS = {"wide": 0.30, "level": 0.20, "confidence": 0.25,
            "sharpness": 0.15, "exposure": 0.10}
@@ -188,9 +195,9 @@ def contact_sheet(picks, folder: Path, out: Path, thumb_w: int = 360):
 # ---------- main ----------
 
 def run(frames_dir: str, per_room: int = 2, min_score: float = 0.45,
-        min_gap_sec: float = 5.0, max_similar: int = 16, use_clip: bool = True,
+        min_gap_sec: float = 3.0, max_similar: int = 16, use_clip: bool = True,
         rooms_file: str = "rooms.json", batch: int = 16, quality=None,
-        max_clip_sim: float = 0.92) -> dict:
+        max_clip_sim: float = 0.92, merge_rooms: bool = True) -> dict:
     from PIL import Image
 
     folder = Path(frames_dir)
@@ -201,8 +208,13 @@ def run(frames_dir: str, per_room: int = 2, min_score: float = 0.45,
     rooms = json.loads(rpath.read_text())
 
     info = {f["file"]: f for f in manifest["frames"]}
-    frames = [f for f in rooms["frames"]
+    frames = [dict(f) for f in rooms["frames"]
               if f["file"] in info and f["room"] not in SKIP_ROOMS]
+    if merge_rooms:
+        for f in frames:
+            if f["room"] in MERGE_ROOMS:
+                f["original_room"] = f["room"]
+                f["room"] = MERGE_ROOMS[f["room"]]
     if not frames:
         raise SystemExit("No labeled room frames to pick from.")
     sharp_rank = dict(zip([f["file"] for f in frames],
@@ -238,7 +250,8 @@ def run(frames_dir: str, per_room: int = 2, min_score: float = 0.45,
                        "parts": {k: round(v, 3) for k, v in parts.items()},
                        "person": round(cs["person"], 3),
                        "tilt_deg": None if tilt is None else round(tilt, 1),
-                       "hash": dhash(img), "emb": cs.get("emb")})
+                       "hash": dhash(img), "emb": cs.get("emb"),
+                       "original_room": f.get("original_room", f["room"])})
 
     out_dir = folder / "listing"
     if out_dir.exists():
@@ -287,13 +300,15 @@ def run(frames_dir: str, per_room: int = 2, min_score: float = 0.45,
             name = f"{room.replace(' ', '_')}_{n}.jpg"
             shutil.copy2(folder / c["file"], out_dir / name)
             picks.append({"output": name, "source": c["file"], "room": room,
+                          "labeled_as": c["original_room"],
                           "time_sec": c["time_sec"], "score": c["score"],
                           "parts": c["parts"], "person": c["person"],
                           "tilt_deg": c["tilt_deg"], "candidates_in_room": len(cands)})
 
     result = {"frames_dir": str(folder), "per_room": per_room, "min_score": min_score,
               "weights": WEIGHTS, "person_penalty": PERSON_PENALTY, "clip": use_clip,
-              "max_clip_sim": max_clip_sim, "picks": picks,
+              "max_clip_sim": max_clip_sim,
+              "merged_rooms": MERGE_ROOMS if merge_rooms else {}, "picks": picks,
               "rooms_without_a_good_photo": skipped_rooms,
               "cross_room_duplicates_skipped": dup_skips}
     (out_dir / "listing.json").write_text(json.dumps(result, indent=2))
@@ -307,24 +322,28 @@ def main():
     p.add_argument("--per-room", type=int, default=2)
     p.add_argument("--min-score", type=float, default=0.45,
                    help="frames below this are never picked")
-    p.add_argument("--min-gap", type=float, default=5.0,
+    p.add_argument("--min-gap", type=float, default=3.0,
                    help="picks in the same room must be at least this many seconds apart")
     p.add_argument("--max-similar", type=int, default=16,
                    help="hash distance at or below this counts as too similar")
     p.add_argument("--max-clip-sim", type=float, default=0.92,
                    help="CLIP similarity at or above this counts as the same view, "
                         "checked across all rooms (lower = stricter)")
+    p.add_argument("--no-merge", action="store_true",
+                   help="keep dining area separate from kitchen")
     p.add_argument("--no-clip", action="store_true",
                    help="skip CLIP person and wide-view checks")
     p.add_argument("--rooms-file", default="rooms.json")
     a = p.parse_args()
 
     r = run(a.frames_dir, a.per_room, a.min_score, a.min_gap, a.max_similar,
-            not a.no_clip, a.rooms_file, max_clip_sim=a.max_clip_sim)
+            not a.no_clip, a.rooms_file, max_clip_sim=a.max_clip_sim,
+            merge_rooms=not a.no_merge)
     print(f"\nPicked {len(r['picks'])} photos:")
     for pk in r["picks"]:
         pt = pk["parts"]
-        print(f"  {pk['output']:<18} {pk['source']} {pk['time_sec']:6.1f}s  "
+        was = f" (labeled {pk['labeled_as']})" if pk["labeled_as"] != pk["room"] else ""
+        print(f"  {pk['output']:<18} {pk['source']} {pk['time_sec']:6.1f}s{was}  "
               f"score {pk['score']:.2f}  wide {pt['wide']:.2f}  level {pt['level']:.2f}  "
               f"person {pk['person']:.2f}")
     for d in r["cross_room_duplicates_skipped"]:
