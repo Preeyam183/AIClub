@@ -40,6 +40,7 @@ beforeAll(async () => {
   `);
   await db.exec(readFileSync(new URL('../migrations/202611070001_initial_rentcheck.sql', import.meta.url), 'utf8'));
   await db.exec(readFileSync(new URL('../migrations/202611260001_rentcheck_tours.sql', import.meta.url), 'utf8'));
+  await db.exec(readFileSync(new URL('../migrations/202612030001_rentcheck_imported_catalog.sql', import.meta.url), 'utf8'));
   await asUser(owner);
   await db.query(`insert into public.rentcheck_listings
     (id,owner_id,title,description,address,city,state,price,beds,baths,sqft,listing_type,available_from,images,host_name)
@@ -53,6 +54,29 @@ describe('Supabase migration and row-level security', () => {
     expect((await db.query('select id from public.rentcheck_listings')).rows).toHaveLength(1);
     await expect(db.query('delete from public.rentcheck_listings where id=$1', [listing])).rejects.toThrow();
   });
+  it('publishes a read-only projection of approved imported records', async () => {
+    await db.exec('reset role');
+    await db.exec(`
+      insert into public.raw_posts(source,source_id,community,body)
+      values ('property_site','curated','Sample directory','private raw text'),
+        ('property_site','inactive','Sample directory','private raw text'),
+        ('survey','participant',null,'private survey text');
+      insert into public.listings(source,source_id,listing_kind,price_monthly,price_per_bed,parse_method,status,source_url,notes)
+      values ('property_site','curated','unit_for_rent',2000,1000,'manual','active','https://example.test/listing','private notes'),
+        ('property_site','inactive','unit_for_rent',2000,1000,'manual','inactive',null,null),
+        ('survey','participant','sublet',900,900,'regex','active',null,null);
+    `);
+    for (const id of [null, owner]) {
+      await asUser(id);
+      expect((await db.query('select source_id, source_name from public.rentcheck_imported_catalog')).rows)
+        .toEqual([{ source_id: 'curated', source_name: 'Sample directory' }]);
+      await expect(db.query('select notes from public.rentcheck_imported_catalog')).rejects.toThrow(/does not exist/);
+      await expect(db.query('select * from public.listings')).rejects.toThrow(/permission denied/);
+      await expect(db.query('select * from public.raw_posts')).rejects.toThrow(/permission denied/);
+      await expect(db.query('delete from public.rentcheck_imported_catalog')).rejects.toThrow();
+    }
+  });
+
   it('keeps tour jobs, previews, and source objects out of direct client access', async () => {
     await db.exec('reset role');
     const privateBuckets = await db.query<{ id: string; public: boolean }>(

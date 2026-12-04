@@ -7,7 +7,7 @@
 """
 import argparse
 
-from pipeline import clean, collect_reddit, collect_rentcast, collect_submissions, load_supabase
+from pipeline import clean, collect_curated, collect_reddit, collect_rentcast, collect_submissions, load_supabase
 
 
 def build_listing(raw, use_llm):
@@ -19,15 +19,24 @@ def build_listing(raw, use_llm):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sources", default="reddit,submissions,rentcast")
+    ap.add_argument("--sources", default="curated,reddit,submissions,rentcast")
     ap.add_argument("--submissions-csv", default="data/submissions.csv")
     ap.add_argument("--llm", action="store_true")
     ap.add_argument("--refresh", action="store_true", help="re-pull RentCast instead of using cache")
     ap.add_argument("--csv-only", action="store_true")
+    ap.add_argument("--snapshot", help="write a public curated JSON snapshot to this path")
     args = ap.parse_args()
     sources = {s.strip() for s in args.sources.split(",")}
 
+    unknown = sources - {"curated", "reddit", "submissions", "rentcast"}
+    if unknown:
+        ap.error(f"Unknown sources: {', '.join(sorted(unknown))}")
+    if args.snapshot and (sources != {"curated"} or not args.csv_only):
+        ap.error("--snapshot requires --csv-only --sources curated")
+
     raw, listings, market = [], [], []
+    if "curated" in sources:
+        raw, listings = collect_curated.collect()
 
     text_raw = []
     if "reddit" in sources:
@@ -48,8 +57,13 @@ def main():
 
     print(f"\nTotal: {len(raw)} raw, {len(listings)} listings, {len(market)} market rows")
     load_supabase.save_csv(raw, listings, market)
+    if args.snapshot:
+        if not listings:
+            ap.error("No curated listings available to build the snapshot")
+        collect_curated.save_snapshot(args.snapshot, raw, listings)
     if not args.csv_only:
-        load_supabase.load(raw, listings, market)
+        tiers = collect_curated.load_tier_table() if "curated" in sources else []
+        load_supabase.load(raw, listings, market, tiers)
 
 
 if __name__ == "__main__":

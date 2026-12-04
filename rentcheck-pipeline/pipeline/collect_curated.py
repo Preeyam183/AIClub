@@ -7,8 +7,11 @@ import csv
 import json
 from pathlib import Path
 
-FILES = ["data/curated_listings.csv", "data/more_listings.csv"]
-TIERS_CSV = "data/source_tiers.csv"
+from .config import DATA_DIR, ROOT
+
+FILES = (DATA_DIR / "curated_listings.csv", DATA_DIR / "more_listings.csv")
+TIERS_CSV = DATA_DIR / "source_tiers.csv"
+LEGACY_SNAPSHOT = ROOT.parent / "rentcheck-web" / "data" / "listings.json"
 
 # Names used in the Nov 12 file -> names in source_tiers.csv
 ALIASES = {
@@ -20,66 +23,83 @@ ALIASES = {
 
 NUM = {"price_monthly", "price_max", "price_per_bed", "bedrooms", "bathrooms"}
 INT = {"square_feet", "source_tier"}
-BOOL = {"furnished", "utilities_included", "parking", "in_unit_laundry", "income_restricted"}
+BOOL = {"furnished", "utilities_included", "parking", "in_unit_laundry", "income_restricted", "eligibility_restricted"}
 LISTING_COLS = NUM | INT | BOOL | {"listing_kind", "price_basis", "start_date", "complex_name", "area", "address",
                                    "zip_code", "nearest_campus", "property_type", "source_url", "notes", "status"}
 
 
 def _val(k, v):
     if v in ("", None):
-        return False if k == "income_restricted" else None
+        return False if k in ("income_restricted", "eligibility_restricted") else None
     if k in NUM:
         return float(v)
     if k in INT:
         return int(float(v))
     if k in BOOL:
-        return v.strip().lower() in ("true", "1", "yes")
+        return str(v).strip().lower() in ("true", "1", "yes")
     return v
 
 
-def load_tiers(path=TIERS_CSV):
-    p = Path(path)
-    if not p.exists():
-        return {}
-    return {r["source"]: int(r["tier"]) for r in csv.DictReader(p.open(newline="", encoding="utf-8"))}
+def load_tier_table(path=TIERS_CSV):
+    with Path(path).open(newline="", encoding="utf-8-sig") as file:
+        return [{**row, "tier": int(row["tier"])} for row in csv.DictReader(file)]
+
+
+def source_rows(path):
+    if path.is_file():
+        with path.open(newline="", encoding="utf-8-sig") as file:
+            yield from csv.DictReader(file)
+    elif path == FILES[0]:
+        yield from json.loads(LEGACY_SNAPSHOT.read_text())
+    else:
+        print(f"Curated: skipped ({path} not found)")
 
 
 def collect(paths=FILES):
-    tiers = load_tiers()
+    tiers = {row["source"]: row["tier"] for row in load_tier_table()}
     raw, listings, seen = [], [], set()
-    for csv_path in [paths] if isinstance(paths, str) else paths:
-        path = Path(csv_path)
-        if not path.exists():
-            print(f"Curated: skipped ({path} not found)")
-            continue
-        n = 0
-        with path.open(newline="", encoding="utf-8") as f:
-            for r in csv.DictReader(f):
-                sid = "site-" + r["source_id"]
-                if sid in seen:
-                    continue
-                seen.add(sid)
-                community = r.get("community") or ""
-                if not r.get("source_tier"):
-                    r["source_tier"] = str(tiers.get(ALIASES.get(community, community), 3))
-                if not r.get("status"):
-                    r["status"] = "active"
-                raw.append({"source": "property_site", "source_id": sid, "community": community or None,
-                            "url": r.get("source_url"), "title": r.get("address"), "body": r.get("notes") or None,
-                            "raw_json": json.loads(json.dumps(r)), "consent": True,
-                            "posted_at": r.get("collected_on") or None})
-                row = {k: _val(k, r.get(k)) for k in LISTING_COLS}
-                row.update({"source": "property_site", "source_id": sid, "parse_method": "manual",
-                            "parse_confidence": 1.0, "posted_at": r.get("collected_on") or None})
-                listings.append(row)
-                n += 1
-        print(f"Curated: {n} listings from {path}")
+    for csv_path in (paths,) if isinstance(paths, (str, Path)) else paths:
+        for source in source_rows(Path(csv_path)):
+            if not source.get("source_id"):
+                raise ValueError(f"Missing source_id in {csv_path}")
+            sid = "site-" + source["source_id"].removeprefix("site-")
+            if sid in seen:
+                continue
+            seen.add(sid)
+            community = source.get("community") or None
+            tier = tiers.get(ALIASES.get(community, community), 4)
+            row = {key: _val(key, source.get(key)) for key in LISTING_COLS}
+            row.update({
+                "source": "property_site", "source_id": sid, "parse_method": "manual",
+                "parse_confidence": 1.0, "posted_at": source.get("collected_on") or None,
+                "status": row["status"] or "active", "source_tier": row["source_tier"] or tier,
+            })
+            raw.append({
+                "source": row["source"], "source_id": sid, "community": community,
+                "url": row["source_url"], "title": row["address"], "body": row["notes"],
+                "raw_json": source, "consent": True, "posted_at": row["posted_at"],
+            })
+            listings.append(row)
+    print(f"Curated: {len(listings)} listings")
     return raw, listings
 
 
-def load_tier_table():
-    """Rows for the public.source_tiers table."""
-    p = Path(TIERS_CSV)
-    if not p.exists():
-        return []
-    return [{**r, "tier": int(r["tier"])} for r in csv.DictReader(p.open(newline="", encoding="utf-8"))]
+SNAPSHOT_COLUMNS = (
+    "source", "source_id", "source_url", "address", "complex_name", "area", "zip_code",
+    "nearest_campus", "listing_kind", "price_monthly", "price_basis", "price_per_bed",
+    "bedrooms", "start_date", "furnished", "income_restricted", "eligibility_restricted", "source_tier", "status",
+)
+
+
+def save_snapshot(path, raw, listings):
+    names = {row["source_id"]: row["community"] for row in raw}
+    public_rows = [
+        {**{key: row[key] for key in SNAPSHOT_COLUMNS},
+         "source_name": names[row["source_id"]] or "Property website",
+         "checked_on": row["posted_at"]}
+        for row in listings
+        if row["source"] == "property_site" and row["status"] == "active"
+           and row["listing_kind"] in ("sublet", "lease_takeover", "room_for_rent", "unit_for_rent")
+           and (row["source_url"] or "").startswith("https://")
+    ]
+    Path(path).write_text(json.dumps(public_rows, indent=2) + "\n")

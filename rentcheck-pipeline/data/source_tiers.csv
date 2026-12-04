@@ -1,0 +1,12 @@
+source,tier,domain,kind,why_this_tier,how_we_use_it
+Premier Properties of New Brunswick (own site),1,premierpropertiesofnewbrunswick.com,landlord,First-party asking rent,Curated listings
+The Standard (Landmark),1,thestandardnewbrunswick.com,landlord,First-party asking rent,Curated listings
+Rutgers IPO - Faculty & Staff Housing,1,ipo.rutgers.edu,university,University housing rates,Curated listings with eligibility restrictions
+Rutgers Off-Campus Housing (CollegePads),2,rentcollegepads.com,directory,School-partnered directory,Curated listings
+Places4Students (Rutgers),2,places4students.com,directory,School-partnered directory,Curated listings
+RentCafe,2,rentcafe.com,directory,Property manager feed,Curated listings
+Apartments.com,3,apartments.com,marketplace,Advertised asking rent,Curated listings
+ForRent.com,3,forrent.com,marketplace,Advertised asking rent,Curated listings
+Redfin,3,redfin.com,marketplace,Advertised asking rent,Curated listings
+Trulia,3,trulia.com,marketplace,Advertised asking rent,Curated listings
+University Living,3,universityliving.com,marketplace,Advertised asking rent,Curated listings
