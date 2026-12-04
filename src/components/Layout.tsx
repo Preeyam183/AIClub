@@ -9,7 +9,7 @@ export function Layout() {
   return <>
     <header className="site-header"><div className="header-inner">
       <Link className="brand" to="/" aria-label="RentCheck home"><span className="brand-icon"><House size={21} strokeWidth={1.8} /><Check size={11} className="brand-check" strokeWidth={3} /></span>rentcheck<span className="brand-dot">.</span></Link>
-      <nav className="main-nav" aria-label="Main navigation"><NavLink to="/" end>Find a place</NavLink><NavLink to="/saved"><Heart size={15} />Saved{user && saved.length > 0 && <span className="nav-count">{saved.length}</span>}</NavLink><NavLink to="/my-listings">My listings</NavLink></nav>
+      <nav className="main-nav" aria-label="Main navigation"><NavLink to="/" end>Find a place</NavLink><NavLink to="/saved"><Heart size={15} />Saved{user && saved.length > 0 && <span className="nav-count">{saved.length}</span>}</NavLink><NavLink to="/my-listings">My listings</NavLink><NavLink to="/sources">Sources</NavLink></nav>
       <div className="header-actions">{user ? <button className="sign-in" onClick={() => void signOut()} title={`Sign out ${user.email}`}><LogOut size={16} /><span>Sign out</span></button> : <button className="sign-in" onClick={() => setAuthOpen(true)}>Log in</button>}<Link className="button primary header-post" to="/listings/new"><Plus size={16} /><span>List your place</span></Link></div>
     </div></header>
     <main><Outlet /></main>

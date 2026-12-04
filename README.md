@@ -17,7 +17,7 @@ Open the local URL printed by Vite, usually `http://localhost:5173`.
 
 Without Supabase environment variables, the app runs in **demo mode** with six fictional listings around New Brunswick, NJ. Click **Log in → Continue with demo account** to save places, post a listing, edit it, mark it rented, and send demo inquiries. Demo changes persist only in this browser. Demo photos are limited to 2 MB combined per upload to accommodate browser storage. No real people receive demo inquiries. Clear the `rentcheck-*-v1` localStorage entries to reset the demo.
 
-Set `VITE_TOUR_ENABLED=true` when starting the demo and open `/listings/maple-loft` to try the 3D viewer.
+Every demo listing opens a sample 3D apartment tour with **Ask about this place** beside it. Ask about room or furniture sizes ("Is the living room bigger than the bedroom?", "Will a queen bed fit?") and the answer is measured from the tour and highlighted in 3D. Set `VITE_TOUR_ENABLED=false` to hide tours. See [the assistant notes](docs/ASSISTANT.md); an optional Claude-backed fallback lives in [`services/assistant`](services/assistant/README.md).
 
 ## Connect your existing Supabase project
 

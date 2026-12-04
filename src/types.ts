@@ -1,5 +1,18 @@
 export type ListingType = 'Lease' | 'Sublease' | 'Rental';
 
+/** Where a market listing came from and how much to trust it (see /sources). */
+export interface ListingSource {
+  name: string;
+  tier: number;
+  url: string | null;
+  collectedOn: string;
+  priceBasis: 'per_room' | 'per_unit';
+  priceMax: number | null;
+  pricePerBed: number | null;
+  incomeRestricted: boolean;
+  nearestCampus: string | null;
+}
+
 export interface Listing {
   id: string;
   owner_id: string;
@@ -21,6 +34,8 @@ export interface Listing {
   host_name: string;
   status: 'published' | 'rented';
   created_at: string;
+  /** Set on listings collected from the market (landlord sites, Rutgers directories, listing sites). */
+  source?: ListingSource;
 }
 
 export interface Inquiry {
@@ -41,4 +56,8 @@ export interface Filters {
   furnished: boolean;
   pets: boolean;
   sort: string;
+  /** 'all' | 'market' (collected from landlords and listing sites) | 'posted' (posted on RentCheck) */
+  origin: string;
+  /** Only show sources at or above this reliability tier ('' = any). */
+  maxTier: string;
 }
