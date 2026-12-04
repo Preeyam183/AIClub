@@ -1,4 +1,4 @@
-# RentCheck NB: web app
+# RentCheck NB: Next.js prototype
 
 Next.js 15 + Tailwind 4 + shadcn-style components, so 21st.dev components drop straight in.
 
@@ -28,9 +28,9 @@ Used on the homepage via `components/listing-rail.tsx`.
 
 Theme colors live in `app/globals.css` (`--primary`, `--good`, `--warn`, etc.), light and dark.
 
-## Live data from Supabase
-Copy `.env.example` to `.env.local` and fill in the project URL and **anon** key (never the service key). `lib/data.ts` then reads the `listings` table instead of the snapshot.
-To refresh the snapshot instead: `npm run data` (reads `../rentcheck-pipeline/data/curated_listings.csv`).
+## Unified RentCheck
+
+The [root Vite app](../README.md) is the standard launch and deployment target. It combines listing browsing, the price checker, owner workflows, and 3D tours. This prototype can be opened with its original bundled snapshot.
 
 ## Where things go next
 - `lib/fairPrice.ts` is a simple median comparison. When the ML model is ready, replace `checkFairPrice` with a call to its API; the page doesn't need to change.

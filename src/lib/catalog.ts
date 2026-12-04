@@ -1,0 +1,104 @@
+import snapshot from '../data/imported-listings.json';
+import type { Filters, Listing, ListingType } from '../types';
+import { filterListings } from './listings';
+import { supabase } from './supabase';
+
+export interface ImportedListing {
+  source: string;
+  source_id: string;
+  source_name: string;
+  source_url: string | null;
+  address: string | null;
+  complex_name: string | null;
+  area: string | null;
+  zip_code: string | null;
+  nearest_campus: string | null;
+  listing_kind: string;
+  price_monthly: number | null;
+  price_basis: string | null;
+  price_per_bed: number | null;
+  bedrooms: number | null;
+  start_date: string | null;
+  furnished: boolean | null;
+  income_restricted: boolean | null;
+  eligibility_restricted: boolean | null;
+  source_tier: number | null;
+  status: string;
+  checked_on: string | null;
+}
+
+export type CatalogSource = 'all' | 'landlord' | 'imported';
+export type BrowseFilters = Filters & { campus: string; source: CatalogSource };
+export type CatalogEntry =
+  | { kind: 'landlord'; listing: Listing }
+  | { kind: 'imported'; listing: ImportedListing };
+
+export const campusAreas = ['College Ave', 'Cook/Douglass', 'Busch', 'Livingston'];
+export const demoCatalog: ImportedListing[] = snapshot;
+export const catalogId = (row: ImportedListing) => `${row.source}:${row.source_id}`;
+export const importedTitle = (row: ImportedListing) => row.complex_name || row.address || row.area || row.source_name;
+
+const importedKinds: Record<string, ListingType> = {
+  lease_takeover: 'Lease', sublet: 'Sublease', room_for_rent: 'Rental', unit_for_rent: 'Rental',
+};
+
+export function sourceLink(value: string | null) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchImportedCatalog(signal: AbortSignal): Promise<ImportedListing[]> {
+  if (!supabase) return demoCatalog;
+  const rows: ImportedListing[] = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase.from('rentcheck_imported_catalog').select('*')
+      .order('source').order('source_id').range(offset, offset + pageSize - 1).abortSignal(signal);
+    if (error) throw new Error(error.message);
+    rows.push(...(data as ImportedListing[]));
+    if (data.length < pageSize) return rows;
+  }
+}
+
+export function filterCatalog(listings: Listing[], imported: ImportedListing[], filters: BrowseFilters): CatalogEntry[] {
+  const campus = filters.campus.toLowerCase();
+  const query = filters.query.trim().toLowerCase();
+  const entries: CatalogEntry[] = [];
+  if (filters.source !== 'imported') {
+    const campusListings = campus ? listings.filter(row => row.neighborhood.toLowerCase().includes(campus)) : listings;
+    entries.push(...filterListings(campusListings, filters).map(listing => ({ kind: 'landlord' as const, listing })));
+  }
+  if (filters.source !== 'landlord') {
+    const matches = imported.filter(row => {
+      if (row.source !== 'property_site' || row.status !== 'active' || !sourceLink(row.source_url)) return false;
+      if (campus && ![row.nearest_campus, row.area].some(value => value?.toLowerCase().includes(campus))) return false;
+      if (query && ![importedTitle(row), row.address, row.area, row.nearest_campus, row.zip_code,
+        row.source_name].some(value => value?.toLowerCase().includes(query))) return false;
+      if (filters.type !== 'All places' && importedKinds[row.listing_kind] !== filters.type) return false;
+      if (filters.maxPrice && (row.price_monthly == null || row.price_monthly > Number(filters.maxPrice))) return false;
+      if (filters.beds && (row.bedrooms == null || (filters.beds === '3'
+        ? row.bedrooms < 3 : row.bedrooms !== Number(filters.beds)))) return false;
+      if (filters.moveIn && (!row.start_date || row.start_date > filters.moveIn)) return false;
+      if (filters.furnished && row.furnished !== true) return false;
+      return !filters.pets;
+    });
+    matches.sort((a, b) => (b.checked_on || '').localeCompare(a.checked_on || ''));
+    entries.push(...matches.map(listing => ({ kind: 'imported' as const, listing })));
+  }
+  if (filters.sort === 'price-asc' || filters.sort === 'price-desc') {
+    const price = (entry: CatalogEntry) => entry.kind === 'landlord' ? entry.listing.price : entry.listing.price_monthly;
+    const direction = filters.sort === 'price-asc' ? 1 : -1;
+    entries.sort((a, b) => {
+      const left = price(a), right = price(b);
+      if (left == null) return right == null ? 0 : 1;
+      if (right == null) return -1;
+      return (left - right) * direction;
+    });
+  }
+  return entries;
+}

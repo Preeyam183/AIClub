@@ -1,6 +1,6 @@
 # RentCheck
 
-RentCheck is an apartment marketplace for leases, subleases, and rentals. The current marketplace uses React, TypeScript, and Vite, with Supabase for authentication, database, and listing photos.
+RentCheck brings landlord-posted and imported listings around Rutgers–New Brunswick into one browse experience. The React, TypeScript, and Vite app uses Supabase for authentication, listings, and photos. Use **Check a price** to compare a monthly asking rent with recent comparable listings.
 
 The one-room 3D tour pilot lets a landlord upload a short walkthrough, preview the generated scene, and publish it on a listing. The feature is off by default. The browser demo uses a bundled room, and staging uses a separate API and Linux/NVIDIA worker. See the [architecture](docs/3D_TOUR_ARCHITECTURE.md), [staging runbook](staging/README.md), and [verification results](verification/RESULTS.md).
 
@@ -9,13 +9,13 @@ The one-room 3D tour pilot lets a landlord upload a short walkthrough, preview t
 Requires Node.js 20.19+ or 22.12+ and npm.
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 
 Open the local URL printed by Vite, usually `http://localhost:5173`.
 
-Without Supabase environment variables, the app runs in **demo mode** with six fictional listings around New Brunswick, NJ. Click **Log in → Continue with demo account** to save places, post a listing, edit it, mark it rented, and send demo inquiries. Demo changes persist only in this browser. Demo photos are limited to 2 MB combined per upload to accommodate browser storage. No real people receive demo inquiries. Clear the `rentcheck-*-v1` localStorage entries to reset the demo.
+Without Supabase environment variables, the app runs in **demo mode** with six fictional landlord listings and a bundled snapshot of imported listings around New Brunswick, NJ. Click **Log in → Continue with demo account** to save places, post a listing, edit it, mark it rented, and send demo inquiries. Demo changes persist only in this browser. Demo photos are limited to 2 MB combined per upload to accommodate browser storage. No real people receive demo inquiries. Clear the `rentcheck-*-v1` localStorage entries to reset the demo.
 
 Set `VITE_TOUR_ENABLED=true` when starting the demo and open `/listings/maple-loft` to try the 3D viewer.
 
@@ -29,12 +29,12 @@ Set `VITE_TOUR_ENABLED=true` when starting the demo and open `/listings/maple-lo
    VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
    ```
 
-3. Run [`supabase/migrations/202611070001_initial_rentcheck.sql`](supabase/migrations/202611070001_initial_rentcheck.sql) once in your project's SQL editor. Alternatively, link this repo to your project with the Supabase CLI and apply it using `supabase db push`. The migration creates namespaced tables, indexes, row-level security policies, and a public `rentcheck-photos` storage bucket. It does not replace existing app tables. If this project already uses Supabase migrations, integrate the migration into that workflow first.
+3. Apply the SQL files in [supabase/migrations](supabase/migrations) in filename order, or use `supabase db push` against the intended RentCheck project. The imported-catalog migration upgrades the earlier listing-data schema and exposes the read-only `rentcheck_imported_catalog` view. To populate it, follow the [data pipeline setup](rentcheck-pipeline/README.md).
 4. In **Authentication → URL Configuration**, set the Site URL to `http://localhost:5173` and add `http://localhost:5173` to the redirect allow list. When deploying, use your deployed origin and add that exact origin to the allow list. Email authentication must be enabled.
 5. Restart the dev server after editing environment variables. The demo label disappears once credentials are configured. The connected app starts with your real database, without fictional listings.
 6. Sign in by email link and post your first place. Use a second account to test saving a place and contacting its owner. Owners see received inquiries under **My listings** and can use **Reply by email** to open their mail app.
 
-If a Supabase request fails, the app shows the actual connection/database error; it does not silently fall back to sample data. Supabase's email delivery/rate limits and SMTP configuration apply to magic links. The connected flow and database policies need to be verified against your actual project after configuration; credentials were not present during initial development.
+In connected mode, the two listing sources load independently and show a retry action if a source is unavailable. Supabase's email delivery/rate limits and SMTP configuration apply to magic links. The connected flow and database policies need to be verified against your actual project after configuration; credentials were not present during initial development.
 
 Reference: [Supabase client setup](https://supabase.com/docs/reference/javascript/initializing), [email magic links](https://supabase.com/docs/reference/javascript/auth-signinwithotp), and [row-level security](https://supabase.com/docs/guides/database/postgres/row-level-security).
 
@@ -42,7 +42,8 @@ Reference: [Supabase client setup](https://supabase.com/docs/reference/javascrip
 
 - Browse and search by address, neighborhood, city, or region.
 - Filter leases, subleases, and rentals by monthly budget, bedrooms, move-in date, furnished status, and pet policy.
-- Sort by newest or rent; responsive layouts, loading states, errors, and empty states.
+- Filter by source and campus area, sort by advertised rent, and keep filters in the browse URL. Imported cards open the original source.
+- Compare rent per bed using recent, active, unrestricted tier 1–3 listings.
 - Listing detail pages with a photo gallery, amenities, dates, and host information.
 - Email-link sign-in, persistent sessions, and private saved places.
 - Create and edit listings with up to five uploaded photos; mark listings rented or available and delete listings with confirmation.
@@ -58,9 +59,9 @@ npm run build
 npm run preview
 ```
 
-The build outputs `dist/`. Deploy it on a static host with SPA fallback: all unknown routes must serve `index.html` (a Netlify/Cloudflare Pages `_redirects` file is included). Set the two public Supabase variables in the build environment. The marketplace can run without a separate application server.
+Build and deploy this root Vite app. The earlier [Next.js prototype](rentcheck-web/README.md) remains available for reference. The build outputs `dist/`. Deploy it on a static host with SPA fallback: all unknown routes must serve `index.html` (a Netlify/Cloudflare Pages `_redirects` file is included). Set the two public Supabase variables in the build environment. The marketplace can run without a separate application server.
 
-Tests cover search and validation, page rendering and ownership gates, and the actual SQL migration running in embedded Postgres (PGlite) with minimal Supabase Auth/Storage shims. Database tests verify public browsing, private favorites and inquiries, sender spoofing prevention, listing ownership, photo folder access, rented-listing restrictions, constraints, and deletion cascades. They do not replace a live Supabase authentication and upload test. Browser-based visual QA was unavailable in the initial development environment.
+Tests cover search and validation, page rendering and ownership gates, and the actual SQL migration running in embedded Postgres (PGlite) with minimal Supabase Auth/Storage shims. Database tests verify public browsing, private favorites and inquiries, sender spoofing prevention, listing ownership, photo folder access, rented-listing restrictions, constraints, and deletion cascades. They do not replace a live Supabase authentication and upload test. Catalog tests also verify private source records, approved public fields, source filtering, and price comparison eligibility.
 
 See [the November 12 live test results](docs/TESTING.md) for subsequent Safari checks, live Supabase authorization tests, cleanup verification, and the remaining test limits. A repeatable rollback-only database test is available in `supabase/tests/live-rls.sql`.
 
