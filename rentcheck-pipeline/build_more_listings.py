@@ -10,12 +10,12 @@ for r in csv.DictReader(open("data/source_tiers.csv")):
 rows = []
 def add(sid, community, url, address, beds, price, *, pmax=None, basis="per_unit", baths=None, sqft=None,
         start=None, furnished=None, utils=None, parking=None, laundry=None, area=None, complex_name=None,
-        kind="unit_for_rent", income=False, ptype=None, status="active", notes=""):
+        kind="unit_for_rent", income=False, restricted=False, ptype=None, status="active", notes=""):
     rows.append(dict(source_id=sid, community=community, source_url=url, address=address, listing_kind=kind,
         price_monthly=price, price_max=pmax, price_basis=basis, bedrooms=beds, bathrooms=baths, square_feet=sqft,
         furnished=furnished, utilities_included=utils, parking=parking, in_unit_laundry=laundry, start_date=start,
         complex_name=complex_name, area=area, income_restricted=income, property_type=ptype, notes=notes,
-        status=status, source_tier=TIER_OF[community]))
+        status=status, eligibility_restricted=restricted, source_tier=TIER_OF[community]))
 
 # ---- Tier 1: landlord's own site --------------------------------------------------------
 P = "Premier Properties of New Brunswick (own site)"
@@ -67,7 +67,7 @@ J = "Rutgers IPO - Faculty & Staff Housing"
 for kind, price in [("Standard", 2370), ("Updated", 2480)]:
     add(f"rutgers-johnson-{kind.lower()}", J, "https://ipo.rutgers.edu/fssth/johnson-apartments",
         "Johnson Apartments, Busch Campus, Piscataway, NJ 08854", 2, price, baths=1, furnished=True, utils=True,
-        area="Busch", complex_name="Johnson Apartments", start="2027-01-01",
+        area="Busch", complex_name="Johnson Apartments", restricted=True, start="2027-01-01",
         notes=f"{kind} 2BR/1BA; fully furnished, all utilities + internet + TV included; Rutgers-run housing for faculty, staff and grad students")
 
 # ---- Tier 2: school-partnered / manager-posted directories ------------------------------
@@ -114,7 +114,7 @@ F = "ForRent.com"
 FU = "https://www.forrent.com/find/nj/piscataway/college-rutgers-university-livingston-campus/apartment"
 for beds, price in [(0, 805), (1, 863), (2, 1611)]:
     add(f"forrent-sterling-village-{beds}br", F, FU, "1 Sterling Dr, Piscataway, NJ 08854", beds, price, area="Piscataway",
-        complex_name="Sterling Village", notes="Starting price; far below area rents, likely age- or income-restricted, verify before using")
+        complex_name="Sterling Village", notes="Starting price; far below area rents, likely age- or income-restricted, verify before using", status="unverified")
 add("forrent-park-ridge-manor-1br", F, FU, "304 S 2nd Ave, Highland Park, NJ 08904", 1, 1895, area="Highland Park",
     complex_name="Park Ridge Manor", notes="1 month free advertised")
 add("forrent-410-randolphville-studio", F, FU, "410 S Randolphville Rd, Piscataway, NJ 08854", 0, 1919, baths=1, area="Piscataway")
@@ -141,7 +141,7 @@ for r in rows:
 cols = ["source_id", "community", "source_tier", "source_url", "address", "listing_kind", "price_monthly", "price_max",
         "price_basis", "bedrooms", "bathrooms", "square_feet", "furnished", "utilities_included", "parking", "in_unit_laundry",
         "start_date", "complex_name", "area", "income_restricted", "property_type", "notes", "nearest_campus", "zip_code",
-        "price_per_bed", "status", "collected_on"]
+        "price_per_bed", "status", "collected_on", "eligibility_restricted"]
 assert len({r["source_id"] for r in rows}) == len(rows), "duplicate ids"
 with open("data/more_listings.csv", "w", newline="") as f:
     w = csv.DictWriter(f, fieldnames=cols); w.writeheader(); w.writerows(rows)

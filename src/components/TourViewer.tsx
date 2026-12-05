@@ -104,7 +104,7 @@ export default function TourViewer({
     controls.enabled = false;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
-    scene.background = new Color('#e9eee4');
+    scene.background = new Color('#f6eeeb');
     scene.add(new AmbientLight(0xffffff, 0.35));
     scene.add(new HemisphereLight(0xfff9ee, 0x82887b, 1.9));
     const key = new DirectionalLight(0xfff0da, 2.1);

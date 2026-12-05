@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { demoListings, DEMO_USER_ID } from '../data/demo';
+import { EdgeRequestError, postEdge } from '../lib/edge';
 import { isDemo, supabase } from '../lib/supabase';
 import type { Inquiry, Listing } from '../types';
 
@@ -102,8 +103,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const exists = saved.includes(id);
     try {
       if (supabase) {
-        const { error } = exists ? await supabase.from('rentcheck_favorites').delete().eq('user_id', user.id).eq('listing_id', id) : await supabase.from('rentcheck_favorites').insert({ user_id: user.id, listing_id: id });
-        if (error) throw error;
+        await postEdge('marketplace', { action: 'save', id, saved: !exists }, { signedIn: true });
       }
       setSaved(previous => {
         const next = exists ? previous.filter(value => value !== id) : [...previous, id];
@@ -143,6 +143,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   async function saveListing(listing: Listing, files: File[]) {
     if (!user || listing.owner_id !== user.id) throw new Error('Sign in to manage your own listing.');
     const uploaded: string[] = [];
+    let sentListing = false;
     try {
       if (supabase) {
         const urls: string[] = [];
@@ -156,11 +157,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         const data = { ...listing, images: [...listing.images, ...urls] };
         const existing = listings.some(item => item.id === listing.id);
-        const result = existing
-          ? await supabase.from('rentcheck_listings').update(data).eq('id', listing.id).eq('owner_id', user.id).select('id').single()
-          : await supabase.from('rentcheck_listings').insert(data).select('id').single();
-        if (result.error) throw result.error;
-        setListings(previous => existing ? previous.map(item => item.id === listing.id ? data : item) : [data, ...previous]);
+        sentListing = true;
+        const savedListing = await postEdge<Listing>('marketplace',
+          { action: existing ? 'update' : 'create', id: listing.id, listing: data }, { signedIn: true });
+        setListings(previous => existing
+          ? previous.map(item => item.id === listing.id ? savedListing : item) : [savedListing, ...previous]);
         const removed = listings.find(item => item.id === listing.id)?.images.filter(image => !listing.images.includes(image)) ?? [];
         await removePhotos(uploadedPaths(removed, user.id));
       } else {
@@ -174,7 +175,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updateDemoListings(listings.some(item => item.id === listing.id) ? listings.map(item => item.id === listing.id ? data : item) : [data, ...listings]);
       }
     } catch (error) {
-      if (supabase && uploaded.length) await supabase.storage.from('rentcheck-photos').remove(uploaded);
+      if (supabase && uploaded.length && (!sentListing || error instanceof EdgeRequestError && error.status < 500)) {
+        await removePhotos(uploaded);
+      }
       throw error;
     }
   }
@@ -182,8 +185,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   async function setStatus(listing: Listing, status: Listing['status']) {
     if (!user || listing.owner_id !== user.id) throw new Error('You can only update your own listings.');
     if (supabase) {
-      const { error } = await supabase.from('rentcheck_listings').update({ status }).eq('id', listing.id).eq('owner_id', user.id).select('id').single();
-      if (error) throw error;
+      await postEdge('marketplace', { action: 'status', id: listing.id, status }, { signedIn: true });
       setListings(previous => previous.map(item => item.id === listing.id ? { ...item, status } : item));
     } else updateDemoListings(listings.map(item => item.id === listing.id ? { ...item, status } : item));
     notify(status === 'rented' ? 'Listing marked as rented.' : 'Your listing is available again.');
@@ -192,8 +194,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   async function deleteListing(id: string) {
     if (!user || !listings.some(item => item.id === id && item.owner_id === user.id)) throw new Error('You can only delete your own listings.');
     if (supabase) {
-      const { error } = await supabase.from('rentcheck_listings').delete().eq('id', id).eq('owner_id', user.id).select('id').single();
-      if (error) throw error;
+      await postEdge('marketplace', { action: 'delete', id }, { signedIn: true });
       await removePhotos(uploadedPaths(listings.find(item => item.id === id)?.images ?? [], user.id));
       setListings(previous => previous.filter(item => item.id !== id));
     } else updateDemoListings(listings.filter(item => item.id !== id));
@@ -213,11 +214,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (inquiries.some(item => item.listing_id === listingId && item.sender_id === user.id)) throw new Error('You’ve already contacted the owner about this place.');
     const data: Inquiry = { id: crypto.randomUUID(), listing_id: listingId, sender_id: user.id, sender_email: user.email, message: message.trim(), created_at: new Date().toISOString() };
     if (data.message.length < 10 || data.message.length > 2000) throw new Error('Write a message between 10 and 2,000 characters.');
-    if (supabase) {
-      const { error } = await supabase.from('rentcheck_inquiries').insert(data);
-      if (error) throw error;
-    } else persist('rentcheck-inquiries-v1', [data, ...inquiries]);
-    setInquiries(previous => [data, ...previous]);
+    const sent = supabase
+      ? await postEdge<Inquiry>('marketplace', { action: 'inquiry', id: listingId, message: data.message }, { signedIn: true })
+      : data;
+    if (isDemo) persist('rentcheck-inquiries-v1', [sent, ...inquiries]);
+    setInquiries(previous => [sent, ...previous]);
   }
 
   function demoSignIn() {

@@ -1,12 +1,25 @@
-import marketData from '../data/market-listings.json';
+import marketData from '../data/imported-listings.json';
 import tierData from '../data/source-tiers.json';
 import type { Listing } from '../types';
 
-/**
- * Real listings collected by the data pipeline (rentcheck-pipeline) and the reliability tier of
- * every source. Regenerate with `node scripts/import-market-listings.mjs`.
- */
-export const marketListings = marketData as Listing[];
+function demoOffer(row: (typeof marketData)[number]): Listing[] {
+  if (row.price_monthly == null || row.source_tier == null || row.source_tier > 4
+    || (row.price_basis !== 'per_room' && row.price_basis !== 'per_unit')) return [];
+  const date = row.checked_on ?? '';
+  return [{
+    id: row.source_id, owner_id: 'market', title: row.complex_name || row.address || row.source_name,
+    description: '', address: row.address || '', city: 'New Brunswick', state: 'NJ',
+    neighborhood: row.area || '', price: row.price_monthly, beds: row.bedrooms ?? -1,
+    baths: row.bathrooms ?? 0, sqft: row.square_feet ?? 0, listing_type: row.listing_kind === 'sublet' ? 'Sublease' : 'Lease',
+    available_from: row.start_date || '', available_to: null, amenities: row.furnished ? ['Furnished'] : [],
+    images: [], host_name: row.source_name, status: 'published', created_at: date,
+    source: { name: row.source_name, tier: row.source_tier, url: row.source_url, collectedOn: date,
+      priceBasis: row.price_basis, priceMax: row.price_max, pricePerBed: row.price_per_bed,
+      incomeRestricted: row.income_restricted, nearestCampus: row.nearest_campus },
+  }];
+}
+
+export const marketListings = marketData.flatMap(demoOffer);
 export type SourceTier = { tier: number; source: string; domain: string; kind: string; why_this_tier: string; how_we_use_it: string };
 export const sourceTiers = tierData as SourceTier[];
 

@@ -11,7 +11,7 @@ import { fairPrice, pricePerBed, TIERS, tierOf } from './sources';
  * Each answer names the rooms/objects it used in `highlight`, so the 3D view can show them.
  */
 export type AssistantReply = { text: string; highlight: string[]; kind: 'answer' | 'unknown' };
-export type AssistantContext = { listing: Listing; facts: SceneFacts | null; tourAvailable?: boolean };
+export type AssistantContext = { listing: Listing; facts: SceneFacts | null; tourAvailable?: boolean; useSnapshot?: boolean };
 
 const FT_PER_M = 3.28084;
 const SQFT_PER_M2 = 10.7639;
@@ -205,7 +205,7 @@ function fitCheck(item: (typeof STANDARD_ITEMS)[number], room: RoomFact, facts: 
 
 const usd = (value: number) => `$${Math.round(value).toLocaleString('en-US')}`;
 
-function listingAnswer(q: string, listing: Listing): AssistantReply | null {
+function listingAnswer(q: string, listing: Listing, useSnapshot: boolean): AssistantReply | null {
   const has = (amenity: string) => listing.amenities.some(a => a.toLowerCase() === amenity.toLowerCase());
   const reply = (text: string): AssistantReply => ({ text, highlight: [], kind: 'answer' });
   const tier = tierOf(listing);
@@ -213,13 +213,13 @@ function listingAnswer(q: string, listing: Listing): AssistantReply | null {
 
   if (/\b(legit|reliable|trust(worthy)?|scam|real|fake|verified|source|tier|where (is|does) (this|it) (come|from)|who (posted|listed))\b/.test(q)) {
     const where = source ? `This listing comes from ${source.name}, a Tier ${tier} source (${TIERS[tier].name.toLowerCase()}).` : `This place was posted directly on RentCheck, which makes it Tier 4 (unverified).`;
-    const check = fairPrice(listing);
+    const check = useSnapshot ? fairPrice(listing) : null;
     const price = check?.verdict === 'way_under' ? ` Its price is far below similar places, which is a common scam sign.` : '';
     const when = source ? ` We last checked its price on ${new Date(`${source.collectedOn}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}.` : '';
     return reply(`${where} ${TIERS[tier].blurb}${when}${price} Either way: see it in person, and never pay a deposit by Zelle, wire or gift card before signing a lease.`);
   }
-  if (/\b(fair|good (deal|price)|overpriced|over ?priced|expensive|cheap|worth|market|reasonable|rip ?off|too much)\b/.test(q)) {
-    const check = fairPrice(listing);
+  if (isPriceQuestion(q)) {
+    const check = useSnapshot ? fairPrice(listing) : null;
     if (!check) return reply('I can’t price-check this one, because the number of bedrooms isn’t listed. Ask the owner how many bedrooms the rent covers.');
     const verdict = { way_under: 'way under market', good_deal: 'a good deal', fair: 'a fair price', above: 'a bit high', overpriced: 'overpriced' }[check.verdict];
     const diff = Math.round(Math.abs(check.ratio - 1) * 100);
@@ -275,13 +275,15 @@ export function isSpatialQuestion(question: string) {
   return SPATIAL.test(normalise(question));
 }
 
-export function answerQuestion(question: string, { listing, facts, tourAvailable = true }: AssistantContext): AssistantReply {
+export const isPriceQuestion = (question: string) => /\b(fair|good (deal|price)|overpriced|over ?priced|expensive|cheap|worth|market|reasonable|rip ?off|too much)\b/.test(normalise(question));
+
+export function answerQuestion(question: string, { listing, facts, tourAvailable = true, useSnapshot = true }: AssistantContext): AssistantReply {
   const q = normalise(question);
   const tour = facts && facts.rooms.length ? facts : null;
   const spatial = SPATIAL.test(q);
 
   if (!tour) {
-    const fromListing = listingAnswer(q, listing);
+    const fromListing = listingAnswer(q, listing, useSnapshot);
     if (fromListing) return fromListing;
     if (spatial) {
       return { kind: 'answer', highlight: [], text: !tourAvailable
@@ -353,7 +355,7 @@ export function answerQuestion(question: string, { listing, facts, tourAvailable
     return reply(rooms.map(r => describeRoom(r.item, tour)).join(' ') + (tour.scale === 'metric' ? '' : ' This tour’s scale isn’t verified.'), rooms.map(r => r.item.id));
   }
 
-  const fromListing = listingAnswer(q, listing);
+  const fromListing = listingAnswer(q, listing, useSnapshot);
   if (fromListing) return fromListing;
   if (objects.length) return reply(objects.map(o => describeObject(o.item, tour)).join(' '), objects.map(o => o.item.id));
   if (rooms.length) return reply(rooms.map(r => describeRoom(r.item, tour)).join(' '), rooms.map(r => r.item.id));

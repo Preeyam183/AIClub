@@ -5,6 +5,7 @@ import { AppProvider } from '../context/AppContext';
 import { Layout } from '../components/Layout';
 import { AuthModal } from '../components/AuthModal';
 import { BrowsePage } from './BrowsePage';
+import { PriceCheckPage } from './PriceCheckPage';
 import { ListingPage } from './ListingPage';
 import { ListingFormPage } from './ListingFormPage';
 import { MyListingsPage } from './MyListingsPage';
@@ -22,16 +23,27 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function render(path: string) {
-  return renderToString(<MemoryRouter initialEntries={[path]}><AppProvider><Routes><Route element={<Layout />}><Route index element={<BrowsePage />} /><Route path="listings/new" element={<ListingFormPage />} /><Route path="listings/:id" element={<ListingPage />} /><Route path="listings/:id/edit" element={<ListingFormPage />} /><Route path="my-listings" element={<MyListingsPage />} /><Route path="saved" element={<SavedPage />} /></Route></Routes></AppProvider></MemoryRouter>);
+  return renderToString(<MemoryRouter initialEntries={[path]}><AppProvider><Routes><Route element={<Layout />}><Route index element={<BrowsePage />} /><Route path="check" element={<PriceCheckPage />} /><Route path="listings/new" element={<ListingFormPage />} /><Route path="listings/:id" element={<ListingPage />} /><Route path="listings/:id/edit" element={<ListingFormPage />} /><Route path="my-listings" element={<MyListingsPage />} /><Route path="saved" element={<SavedPage />} /></Route></Routes></AppProvider></MemoryRouter>);
 }
 function signIn() { localStorage.setItem('rentcheck-user-v1', JSON.stringify({ id: DEMO_USER_ID, email: 'you@example.com' })); }
 
 describe('page rendering', () => {
-  it('renders the marketplace with all six sample listings', () => {
+  it('renders the unified catalog with both listing sources', () => {
     const html = render('/');
     for (const item of demoListings) expect(html).toContain(item.title);
-    expect(html).toContain('Sample places');
-    expect(html).toContain('Search city, neighborhood, or address');
+    expect(html).toContain('Demo data');
+    expect(html).toContain('Search location');
+    expect(html).toContain('View source');
+    expect(html).toContain('Check a price');
+    expect(render('/?source=imported')).not.toContain(demoListings[0].title);
+    expect(render('/?source=landlord')).not.toContain('View source');
+  });
+  it('prefills known listing values in the price checker', () => {
+    const html = render('/check?price=1800&basis=per_unit&beds=2&area=College%20Ave');
+    expect(html).toContain('Check a price.');
+    expect(html).toContain('value="1800"');
+    expect(html).toContain('value="per_unit" selected=""');
+    expect(html).toContain('value="2" selected=""');
   });
   it('opens every sample listing directly and handles missing listings', () => {
     for (const item of demoListings) {
