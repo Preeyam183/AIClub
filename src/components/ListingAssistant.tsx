@@ -2,9 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { MessageCircle, Send, Sparkles } from 'lucide-react';
 import type { Listing } from '../types';
-import { answerQuestion, isSpatialQuestion, SUGGESTED_QUESTIONS } from '../lib/assistant';
+import { answerQuestion, isPriceQuestion, isSpatialQuestion, SUGGESTED_QUESTIONS } from '../lib/assistant';
 import { aiAssistantEnabled, askAiAssistant } from '../lib/assistantApi';
 import type { ChatTurn } from '../lib/assistantApi';
+import { fetchPriceEstimate } from '../lib/priceCheck';
+import { isDemo } from '../lib/supabase';
 import type { SceneFacts } from '../lib/sceneFacts';
 
 type Message = ChatTurn & { id: number; source?: 'tour' | 'listing' | 'ai' };
@@ -52,7 +54,25 @@ export function ListingAssistant({
   const add = (message: Omit<Message, 'id'>) => setMessages(list => [...list, { ...message, id: nextId.current++ }]);
 
   async function respond(question: string, currentFacts: SceneFacts | null) {
-    const reply = answerQuestion(question, { listing, facts: currentFacts, tourAvailable });
+    if (!isDemo && isPriceQuestion(question)) {
+      setBusy(true);
+      request.current?.abort();
+      const active = new AbortController();
+      request.current = active;
+      try {
+        const result = await fetchPriceEstimate({ price: listing.price, basis: 'per_unit',
+          bedrooms: listing.beds, area: listing.neighborhood }, active.signal);
+        if (!active.signal.aborted) add({ role: 'assistant', source: 'listing', text: result
+          ? `This listing asks $${Math.round(result.pricePerBed).toLocaleString('en-US')} per bed. The median is $${Math.round(result.median).toLocaleString('en-US')} per bed across ${result.count} comparable listings.`
+          : 'There are too few eligible comparable listings to check the price.' });
+      } catch {
+        if (!active.signal.aborted) add({ role: 'assistant', source: 'listing', text: 'The price check is unavailable right now.' });
+      } finally {
+        if (!active.signal.aborted) setBusy(false);
+      }
+      return;
+    }
+    const reply = answerQuestion(question, { listing, facts: currentFacts, tourAvailable, useSnapshot: isDemo });
     if (reply.kind === 'answer' || !aiAssistantEnabled) {
       add({ role: 'assistant', text: reply.text, source: reply.highlight.length ? 'tour' : 'listing' });
       onHighlight(reply.highlight);
@@ -63,8 +83,7 @@ export function ListingAssistant({
     const controller = new AbortController();
     request.current = controller;
     try {
-      const history = messages.map(({ role, text }) => ({ role, text }));
-      const ai = await askAiAssistant({ question, listing, facts: currentFacts, history, signal: controller.signal });
+      const ai = await askAiAssistant(question, listing.id, controller.signal);
       if (controller.signal.aborted) return;
       add({ role: 'assistant', text: ai.text || reply.text, source: 'ai' });
       onHighlight(ai.highlight);

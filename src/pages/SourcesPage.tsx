@@ -1,29 +1,31 @@
 import { Link } from 'react-router-dom';
 import { ExternalLink, ShieldCheck } from 'lucide-react';
-import { marketListings, sourceTiers, TIERS } from '../lib/sources';
+import { useCatalog } from '../lib/useCatalog';
+import { sourceTiers, TIERS } from '../lib/sources';
 
 const ALIASES: Record<string, string> = { 'Rutgers Off-Campus Housing': 'Rutgers Off-Campus Housing (CollegePads)' };
 
 /** The source tier list: how reliable each place we collect listings from is, and why. */
 export function SourcesPage() {
+  const { rows, loading, error, retry } = useCatalog();
   const counts = new Map<string, number>();
-  for (const listing of marketListings) {
-    if (listing.status !== 'published' || !listing.source) continue;
-    const name = ALIASES[listing.source.name] ?? listing.source.name;
+  for (const row of rows) {
+    const name = ALIASES[row.source_name] ?? row.source_name;
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  const available = marketListings.filter(item => item.status === 'published').length;
-  const latest = marketListings.reduce((max, item) => item.source && item.source.collectedOn > max ? item.source.collectedOn : max, '');
+  const available = rows.length;
+  const latest = rows.reduce((max, row) => row.checked_on && row.checked_on > max ? row.checked_on : max, '');
 
   return <div className="page-width interior-page sources-page">
     <p className="eyebrow"><ShieldCheck size={14} /> SOURCE TIERS</p>
     <h1>Where every listing comes from.</h1>
     <p className="page-description">
-      Every place on RentCheck carries a tier from 1 (most reliable) to 5 (don’t trust). Right now there are {available} available
-      listings collected from {counts.size} sources, last checked {latest ? new Date(`${latest}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'recently'}.
-      Our fair-price checks only learn from Tiers 1–3.
+      Source tiers rank how directly we can verify each asking rent. Price checks use eligible listings from Tiers 1–3.
     </p>
 
+    {loading && <p role="status">Loading listing sources…</p>}
+    {error && <p role="alert">Listing counts are unavailable. <button type="button" className="text-button" onClick={retry}>Try again</button></p>}
+    {!loading && !error && <p>{available} imported listings from {counts.size} sources{latest && ` · Latest check ${latest}`}</p>}
     <ol className="tier-list">
       {[1, 2, 3, 4, 5].map(tier => {
         const rows = sourceTiers.filter(source => source.tier === tier);

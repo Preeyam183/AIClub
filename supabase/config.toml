@@ -1,0 +1,16 @@
+project_id = "rentcheck"
+
+[functions.marketplace]
+verify_jwt = true
+
+[functions.price-check]
+verify_jwt = false
+
+[functions.catalog-import]
+verify_jwt = false
+
+[functions.assistant]
+verify_jwt = true
+
+[functions.tours]
+verify_jwt = false

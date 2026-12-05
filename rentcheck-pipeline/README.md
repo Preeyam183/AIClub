@@ -1,45 +1,17 @@
-# RentCheck NB: data pipeline
+# RentCheck listing data
 
-Collects New Brunswick / Rutgers housing data, cleans it into structured columns, and stores it in Supabase.
+The existing AIClub Supabase project is the catalog’s source of truth. The two tracked curated CSVs contain 131 rental offers. Source reliability and attribution are in **data/source_tiers.csv**.
 
-```
-collect                          clean                          store (Supabase)
--------                          -----                          ----------------
-Reddit (official API)      ─┐                                   raw_posts     original text, PII removed
-FB posts shared w/ consent  ├─>  strip PII -> parse fields  ─>  listings      one column per field
-Survey answers             ─┘    (regex, Claude if needed)      market_stats  RentCast ZIP benchmarks
-RentCast API               ──────────────────────────────────>
-```
+## Validate or import
 
-## Setup
-```
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env        # fill in keys
-```
-In Supabase: SQL Editor -> paste `supabase/migrations/001_rentcheck_schema.sql` -> Run.
+    python3 run_pipeline.py --csv-only --sources curated
+    python3 run_pipeline.py --csv-only --sources curated --snapshot ../src/data/imported-listings.json
+    python3 run_pipeline.py --sources curated
 
-## Run
-```
-python run_pipeline.py --csv-only     # check results in data/ first
-python run_pipeline.py                # load into Supabase
-python run_pipeline.py --llm          # let Claude read posts regex can't
-python run_pipeline.py --sources rentcast
-python -m pytest -q                   # parser tests
-```
-Re-running is safe: rows upsert on (source, source_id), and RentCast responses are cached.
+Run these commands from this directory. The hosted import needs the project’s HTTPS SUPABASE_URL and the same RENTCHECK_IMPORT_TOKEN stored in the project’s Edge Function secrets. Set the token when enabling scheduled or command-line imports. It is independent of the frontend key. The importer sends batches, reports inserts, updates, unchanged rows, and rejected batches, and upserts on source and external ID. A rejected batch is rolled back. Re-running the import safely resumes the remaining work.
 
-## Sources and rules
-| Source | How | Notes |
-|---|---|---|
-| Reddit (r/rutgers, r/NewBrunswickNJ) | Official API | Needs an approved Reddit app. Usernames never stored. |
-| Facebook groups | Posters share their post via our form (consent = yes) | No scraping: there's no API for group posts, and Meta's terms ban it. |
-| Survey | Same CSV format | Past rents = training data. |
-| Zillow-type listings | RentCast API | Zillow's terms ban scraping; RentCast covers the same listings. |
+The tracked CSVs are the original curated data. The build_more_listings.py script generates supplemental listings. Other collection paths can use a licensed RentCast feed, approved Reddit API access, or consented direct submissions. Install requirements.txt for those collectors or the Python tests.
 
-Emails, phone numbers and @handles are removed before anything is saved. `raw_posts` is private (service key only); `listings` and `market_stats` are read-only for the app.
+## Storage
 
-## `listings` columns
-listing_kind (sublet / lease_takeover / room_for_rent / unit_for_rent / seeking), price_monthly, price_basis (per_room / per_unit), price_per_bed, bedrooms, bathrooms, rooms_available, square_feet, furnished, utilities_included, parking, in_unit_laundry, start_date, end_date, lease_months, complex_name, area, zip_code, latitude, longitude, nearest_campus, mi_to_nearest_campus, property_type, status, posted_at, parse_method, parse_confidence.
-
-Use the `listings_for_model` view for training (sane prices, no "seeking" posts).
+Offers reference normalized property locations and their original source records. Unknown values and independent prices per room or unit are preserved. The frontend reads the rentcheck_imported_catalog view, which exposes catalog fields from property sites and licensed feeds. Private source records and notes stay accessible through authorized backend operations. Price checks use recent, unrestricted offers from tiers 1–3.
