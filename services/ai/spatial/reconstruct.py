@@ -3,7 +3,9 @@
 import argparse
 import json
 import math
+import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -26,6 +28,9 @@ MAX_MESH_FACES = 100_000
 TIMEOUT_SECONDS = 29 * 60
 CAMERA_SIZE = 1600
 SCRIPT_DIR = Path(__file__).resolve().parent
+# gpu: COLMAP dense (needs CUDA). cpu: OpenMVS dense on the CPU (see cpu_dense.py).
+# auto: gpu when an NVIDIA GPU is visible, otherwise cpu if OpenMVS is installed.
+BACKEND = os.environ.get("RENTCHECK_RECONSTRUCTION_BACKEND", "auto").strip().lower()
 
 
 class ReconstructionError(Exception):
@@ -134,13 +139,15 @@ def camera_ups(images: Path) -> list[tuple[float, float, float]]:
     return ups
 
 
-def sparse_scene(work: Path, image_dir: Path, keyframes: int, deadline: float):
+def sparse_scene(work: Path, image_dir: Path, keyframes: int, deadline: float, cpu: bool = False):
     database = str(work / "database.db")
     models = work / "models"
     models.mkdir()
+    cpu_options = cpu_sift_options() if cpu else []
+    extract_cpu, match_cpu = cpu_options[:2], cpu_options[2:]
     colmap("feature_extractor", deadline, "--database_path", database, "--image_path", str(image_dir),
-           "--ImageReader.single_camera", "1")
-    colmap("sequential_matcher", deadline, "--database_path", database)
+           "--ImageReader.single_camera", "1", *extract_cpu)
+    colmap("sequential_matcher", deadline, "--database_path", database, *match_cpu)
     colmap("mapper", deadline, "--database_path", database,
            "--image_path", str(image_dir), "--output_path", str(models))
     best_model, best_ups = None, []
@@ -173,6 +180,42 @@ def sparse_scene(work: Path, image_dir: Path, keyframes: int, deadline: float):
         "triangulatedPoints": len(errors), "meanReprojectionErrorPx": round(error, 4),
     }
     return best_model, up, metrics
+
+
+def cpu_sift_options() -> list[str]:
+    """Force CPU SIFT. Without a GPU, COLMAP's default GPU SIFT can crash instead of
+    falling back. COLMAP 4 renamed the options, so match the installed version."""
+    try:
+        text = subprocess.run(["colmap", "-h"], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=60, check=False).stdout.decode(errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        text = ""
+    version = re.search(r"COLMAP (\d+)\.", text)
+    prefix = ("Feature", "Feature") if version and int(version.group(1)) >= 4 else ("Sift", "Sift")
+    return [f"--{prefix[0]}Extraction.use_gpu", "0", f"--{prefix[1]}Matching.use_gpu", "0"]
+
+
+def gpu_available() -> bool:
+    if not shutil.which("nvidia-smi"):
+        return False
+    try:
+        result = subprocess.run(["nvidia-smi", "-L"], stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and b"GPU" in result.stdout
+
+
+def choose_backend() -> str:
+    if BACKEND in ("gpu", "cpu"):
+        return BACKEND
+    if BACKEND != "auto":
+        raise ReconstructionError("worker_unavailable", "Unknown reconstruction backend.")
+    if gpu_available():
+        return "gpu"
+    from .cpu_dense import tools_available
+    # Without OpenMVS, keep the GPU path so a CUDA-less host still reports worker_unavailable.
+    return "cpu" if tools_available() else "gpu"
 
 
 def ply_face_count(path: Path) -> int:
@@ -210,6 +253,21 @@ def dense_scene(work: Path, image_dir: Path, model: Path, deadline: float) -> Pa
            "--input_path", str(mesh), "--output_path", str(textured), "--output_type", "BIN",
            "--MeshTextureMapping.texture_scale_factor", "0.5")
     return textured
+
+
+def dense_scene_cpu(work: Path, image_dir: Path, model: Path, deadline: float) -> Path:
+    from .cpu_dense import dense_scene_cpu as build
+    dense = work / "dense"
+    colmap("image_undistorter", deadline, "--image_path", str(image_dir), "--input_path", str(model),
+           "--output_path", str(dense), "--max_image_size", str(CAMERA_SIZE))
+    # OpenMVS 2.3 reads COLMAP's text model; COLMAP 4 writes binary with extra rig files.
+    colmap("model_converter", deadline, "--input_path", str(dense / "sparse"),
+           "--output_path", str(dense / "sparse"), "--output_type", "TXT")
+    failure = ReconstructionError("reconstruction_failed", "The room could not be reconstructed on the CPU.")
+    try:
+        return build(dense, lambda args: command(args, deadline, failure), MAX_MESH_FACES, CAMERA_SIZE)
+    except ValueError as exc:
+        raise ReconstructionError("invalid_artifact", str(exc)) from exc
 
 
 def validate_glb(asset: Path, deadline: float) -> int:
@@ -262,9 +320,13 @@ def reconstruct(video: Path, output: Path) -> None:
         normalized.unlink()
 
         progress("estimating_cameras", 25)
-        model, up, metrics = sparse_scene(work, images, keyframes, deadline)
+        backend = choose_backend()
+        if backend == "cpu":
+            model, up, metrics = sparse_scene(work, images, keyframes, deadline, cpu=True)
+        else:
+            model, up, metrics = sparse_scene(work, images, keyframes, deadline)
         progress("building_mesh", 50)
-        textured = dense_scene(work, images, model, deadline)
+        textured = (dense_scene_cpu if backend == "cpu" else dense_scene)(work, images, model, deadline)
 
         progress("exporting_glb", 90)
         asset = staged / "tour.glb"
@@ -275,8 +337,10 @@ def reconstruct(video: Path, output: Path) -> None:
         asset_size = validate_glb(asset, deadline)
         manifest = {
             "schemaVersion": 1, "assetKind": "textured_mesh", "scale": "unverified",
-            "pipelineVersion": "rentcheck-colmap-1",
-            "tools": {"colmap": "4.0.1", "blender": "4.5.3", "gltfValidator": "2.0.0-dev.3.10"},
+            "pipelineVersion": "rentcheck-colmap-1" if backend == "gpu" else "rentcheck-openmvs-cpu-1",
+            "backend": backend,
+            "tools": {"colmap": "4.0.1", "blender": "4.5.3", "gltfValidator": "2.0.0-dev.3.10",
+                      **({"openmvs": "2.3.0"} if backend == "cpu" else {})},
             "metrics": {
                 **metrics, "inputDurationSec": round(duration, 3), "assetBytes": asset_size,
                 "processingSeconds": round(time.monotonic() - started, 2),

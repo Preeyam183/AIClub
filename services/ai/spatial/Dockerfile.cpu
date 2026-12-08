@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+# CPU reconstruction image: the GPU image plus OpenMVS for the dense stage.
+#
+# Build the GPU image first, then this one on top of it (from the repo root):
+#   docker build -f services/ai/spatial/Dockerfile -t rentcheck-reconstruction:REV .
+#   docker build -f services/ai/spatial/Dockerfile.cpu \
+#     --build-arg BASE_IMAGE=rentcheck-reconstruction:REV -t rentcheck-reconstruction:REV-cpu .
+#
+# With RENTCHECK_RECONSTRUCTION_BACKEND=auto (the default), the same image still
+# uses COLMAP's GPU dense stage when an NVIDIA GPU is visible, and OpenMVS otherwise.
+# OpenMVS is AGPL-3.0. It runs as separate command-line tools; the only source change is
+# the small fortify patch in openmvs/, which is shipped alongside so it can be reviewed.
+ARG BASE_IMAGE=rentcheck-reconstruction:staging
+FROM ${BASE_IMAGE} AS openmvs-build
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates patch \
+        libboost-iostreams-dev libboost-program-options-dev libboost-system-dev \
+        libboost-serialization-dev libboost-all-dev libcgal-dev libeigen3-dev libopencv-dev \
+        libnanoflann-dev libjpeg-dev libpng-dev libtiff-dev libgmp-dev libmpfr-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Pinned sources: OpenMVS v2.3.0 (builds against Ubuntu 24.04's CGAL 5 and OpenCV 4.6;
+# COLMAP 4.0.1's image is Ubuntu 24.04)
+# and the VCG commit it was tested with.
+ARG OPENMVS_COMMIT=ce03889e2055a3d6cbcae9dd5a93b5eeea94b909
+ARG VCG_COMMIT=658ba36d0a5666650da6e066b4794efc5a463407
+COPY services/ai/spatial/openmvs/openmvs-2.3.0-fortify.patch /tmp/
+RUN git init -q /src/vcglib && cd /src/vcglib \
+    && git fetch -q --depth 1 https://github.com/cdcseacave/VCG.git "$VCG_COMMIT" \
+    && git checkout -q FETCH_HEAD \
+    && git init -q /src/openMVS && cd /src/openMVS \
+    && git fetch -q --depth 1 https://github.com/cdcseacave/openMVS.git "$OPENMVS_COMMIT" \
+    && git checkout -q FETCH_HEAD \
+    # Ubuntu 24.04 builds with strict fortify checks; this fixes snprintf sizes in formatTime.
+    && patch -p1 < /tmp/openmvs-2.3.0-fortify.patch \
+    && cmake -S /src/openMVS -B /src/build -DCMAKE_BUILD_TYPE=Release -DVCG_ROOT=/src/vcglib \
+        -DOpenMVS_USE_CUDA=OFF -DOpenMVS_USE_PYTHON=OFF -DOpenMVS_BUILD_VIEWER=OFF \
+        -DOpenMVS_USE_BREAKPAD=OFF -DOpenMVS_USE_CERES=OFF \
+    && cmake --build /src/build -j"$(nproc)" \
+        --target InterfaceCOLMAP DensifyPointCloud ReconstructMesh TextureMesh
+
+
+FROM ${BASE_IMAGE}
+ENV DEBIAN_FRONTEND=noninteractive RENTCHECK_RECONSTRUCTION_BACKEND=auto
+# Runtime libraries only (CGAL and Eigen are header-only).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libboost-iostreams1.83.0 \
+        libboost-program-options1.83.0 libboost-serialization1.83.0 \
+        libgmp10 libmpfr6 libgomp1 libopencv-core406t64 libopencv-imgcodecs406t64 \
+        libopencv-imgproc406t64 libopencv-calib3d406t64 libopencv-features2d406t64 \
+        libopencv-flann406t64 libjpeg-turbo8 libpng16-16t64 libtiff6 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=openmvs-build /src/build/bin/InterfaceCOLMAP /src/build/bin/DensifyPointCloud \
+     /src/build/bin/ReconstructMesh /src/build/bin/TextureMesh /usr/local/bin/
+RUN for tool in InterfaceCOLMAP DensifyPointCloud ReconstructMesh TextureMesh; do \
+        ldd "/usr/local/bin/$tool" | grep -F 'not found' && exit 1; \
+        "$tool" --help > /dev/null 2>&1 || true; \
+    done
+
+COPY services/ai/spatial/frames.py services/ai/spatial/reconstruct.py \
+     services/ai/spatial/export_tour.py services/ai/spatial/cpu_dense.py \
+     /opt/rentcheck-reconstruction/services/ai/spatial/
