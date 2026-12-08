@@ -1,0 +1,234 @@
+import type { ListingType } from '../types';
+import { normalizePlace } from './rentalSearch';
+import type { RentBasis, SearchCriteria } from './rentalSearch';
+
+/**
+ * A price-drop alert the renter mentioned. "interest" ("I'd consider this place if the rent drops")
+ * needs a yes before anything is prepared; "request" ("notify me if ...") is consent.
+ * `listing` is the address or name they gave; undefined means "this place".
+ */
+export interface AlertRequest {
+  kind: 'interest' | 'request';
+  listing?: string;
+  below?: number;
+  basis?: RentBasis;
+}
+
+/** What one renter message says. Fields the message doesn't mention stay undefined. */
+export interface ParsedSearch {
+  area?: string;
+  beds?: SearchCriteria['beds'];
+  maxRent?: number;
+  rentBasis?: RentBasis;
+  listingType?: ListingType;
+  furnished?: boolean;
+  pets?: boolean;
+  /** "A room near…": a room rented on its own, not a whole apartment. */
+  roomsOnly?: boolean;
+  /** A short reply to a question: "yes", "no", "skip budget" or "change budget". */
+  answer?: 'yes' | 'no' | 'skip-budget' | 'change-budget';
+  /** A price-drop alert request; when set, the search fields are ignored. */
+  alert?: AlertRequest;
+  /** "Lowest price": show only the cheapest match. */
+  show?: 'cheapest';
+  /** Adjusts the previous search ("what about 3 bedrooms?") instead of starting a new one. */
+  refine?: boolean;
+  /** "Start over". */
+  reset?: boolean;
+}
+
+export type PendingQuestionKind = 'basis' | 'changeOrSkip' | 'newBudget'
+  | 'alertListing' | 'alertConsent' | 'alertBasis' | 'alertRoomPrice' | 'alertThreshold' | 'alertSignIn';
+
+export interface InterpretContext {
+  /** Place names in the listing data, most specific first. Used locally; not sent to Gemini. */
+  knownAreas: string[];
+  /** The active search: the last one that ran, or the one waiting on a budget question. */
+  filters?: SearchCriteria;
+  /** The budget question RentCheck is waiting on, if any. */
+  pendingQuestion?: { kind: PendingQuestionKind; text: string; maxRent?: number };
+  /** Whether the last search found any listings. */
+  lastSearchHadMatches?: boolean;
+}
+
+/**
+ * Turns a renter's message into search fields. `interpretLocally` handles common phrasings with
+ * rules; a model-backed interpreter (e.g. Gemini returning ParsedSearch as JSON) can be passed to
+ * `replyToRenter` instead without changing the chat or the matching.
+ */
+export type SearchInterpreter = (message: string, context: InterpretContext) => ParsedSearch | Promise<ParsedSearch>;
+
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+const NUMBER = String.raw`(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s?k\b)?`;
+const BUDGET_PATTERNS = [
+  new RegExp(String.raw`\b(?:up\s*to|under|below|less\s+than|at\s+most|no\s+more\s+than|not\s+over|max(?:imum)?(?:\s+of)?|budget(?:\s+(?:is|of))?(?:\s+(?:around|about))?|within|cap(?:ped)?\s+at|cheaper\s+than|lower\s+than|for|around|about|roughly)\s*:?\s*\$?\s?${NUMBER}`, 'g'),
+  new RegExp(String.raw`<=?\s*\$?\s?${NUMBER}`, 'g'),
+  new RegExp(String.raw`\$?\s?${NUMBER}\s*(?:or\s+less|or\s+under|or\s+below|max\b|tops\b)`, 'g'),
+  new RegExp(String.raw`\$\s?${NUMBER}`, 'g'),
+  new RegExp(String.raw`\b${NUMBER}\s*(?:dollars|bucks|usd|\/\s*(?:mo|month|bed(?:room)?|person|room)\b|(?:a|per)\s+(?:month|bed(?:room)?|person|room|head)\b)`, 'g'),
+];
+const PER_BED = /\b(?:per|each)\s+(?:bed|bedroom|person|head|room|roommate|tenant|occupant)s?\b|\ba\s+(?:bed|person|head|room|roommate)\b|\/\s*(?:bed|bedroom|person|room)\b|\beach\b|\bper[- ]bed\b|\bby the bed\b|\bpp\b|\b(?:private|shared|single)\s+room\b|\brooms?\s+(?:for\s+rent|in)\b/;
+const TOTAL = /\btotal\b|\b(?:whole|entire|full)\s+(?:unit|place|apartment|apt|thing|rent)\b|\ball[- ]in\b|\bcombined\b|\baltogether\b|\bper\s+unit\b|\bfor\s+(?:the\s+)?(?:whole|entire)\b|\bfor everything\b/;
+const BEDS = /\b(at\s+least\s+|min(?:imum)?\s+(?:of\s+)?)?(\d+|one|two|three|four|five|six|seven|eight)\s*(\+|plus|or\s+more)?\s*-?\s*(?:bed(?:room)?s?|br|bd|bdrms?|bdr)\b(\s*\+|\s+or\s+more|\s+plus)?/;
+const ROOM = /\b(?:a|one|private|shared|single)\s+room\b|\brooms?\s+(?:for\s+rent|to\s+rent|in|near|on|around|by|at|close|under|up)\b|^rooms?\b/;
+// Whole-message replies, checked with trailing punctuation removed.
+const ANSWERS: [RegExp, NonNullable<ParsedSearch['answer']>][] = [
+  [/^(?:skip(?: it| the budget| budget)?|no budget|any (?:price|budget)|(?:it )?doesn'?t matter|i don'?t care|don'?t care|no limit|remove (?:the )?budget)$/, 'skip-budget'],
+  [/^(?:change(?: it| the budget| budget| my budget)?|(?:a )?(?:different|new) budget|update (?:the )?budget)$/, 'change-budget'],
+  [/^(?:no|nope|nah|neither|not really|no thanks|no thank you|none)$/, 'no'],
+  [/^(?:yes|yeah|yep|yup|sure|ok|okay|please|yes please|please do|do it|sounds good|go ahead|(?:yes,? )?email me)$/, 'yes'],
+];
+// Price-drop alerts. A request needs a notify phrase plus a drop; interest is a conditional drop on its own.
+const NOTIFY = /\b(?:notify|alert|email|e-mail|text|ping)\s+me\b|\blet\s+me\s+know\b|\bprice[- ](?:drop\s+)?alerts?\b|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert\b|\bwatch\s+(?:the\s+)?(?:price|rent)\b/;
+const DROP = /\b(?:drops?|dropped|falls?|goes\s+down|comes\s+down|gets\s+cheaper|is\s+reduced|lowers?|decreases?|reduces?)\b/;
+const GOES_BELOW = /\b(?:goes|gets|falls|is)\s+(?:below|under)\b/;
+const CONDITIONAL = /\b(?:if|when|once)\b/;
+const WERE_CHEAPER = /\b(?:were|was)\s+(?:cheaper|lower)\b/;
+const ALERT_REFERENCES = [
+  /\b(?:rent|price)\s+(?:at|for|of|on)\s+(.+?)\s+(?:drops?|dropped|falls?|goes|gets|comes|is|lowers?|decreases?|reduces?)\b/,
+  /\b(?:if|when|once)\s+(.+?)\s+(?:drops?|dropped|falls?|goes|gets|comes|is|lowers?|decreases?|reduces?)\b/,
+  /\b(?:alert|notify\s+me|email\s+me|let\s+me\s+know)\s+(?:about|for|on)\s+(.+?)(?=\s+(?:drops?|falls?|goes|is|if|when|below|under)\b|[,.!?]|$)/,
+];
+// "this place", "the rent", "it": the listing the renter is looking at, not a name.
+const THIS_LISTING = /^(?:(?:the\s+)?(?:rent|price)(?:\s+(?:here|there))?|it|this|that|(?:this|that|the)\s+(?:place|one|listing|apartment|apt|unit|room|studio)(?:'s\s+(?:rent|price))?|(?:its|their)\s+(?:rent|price))$/;
+
+function alertListing(text: string): string | undefined {
+  for (const pattern of ALERT_REFERENCES) {
+    const match = text.match(pattern);
+    if (!match) continue;
+    const reference = match[1].replace(/^(?:the\s+)?(?:total\s+)?(?:rent|price)(?:\s+(?:per|a)\s+(?:bed|bedroom|room))?\s+(?:at|for|of|on)\s+/, '').replace(/[,.!?'"]+$/, '').trim();
+    return reference && !THIS_LISTING.test(reference) && reference.length <= 60 ? reference : undefined;
+  }
+  return undefined;
+}
+// An unfamiliar place name only counts when the message is about housing, so "is it safe at night?"
+// isn't read as a search near "Night".
+const HOUSING_WORDS = /\b(?:apartments?|apts?|places?|rooms?|bedrooms?|beds?|br|studios?|housing|rent|rentals?|leases?|subleases?|sublets?|listings?|homes?|houses?|units?|flats?)\b|\$|\d/;
+const STUDIO = /\bstudios?\b|\befficienc(?:y|ies)\b/;
+const PLACE = /\b(?:near|in|around|on|by|close\s+to|next\s+to|off|at|walking\s+distance\s+(?:to|of|from))\s+(?:the\s+)?([a-z][a-z0-9.'/ -]*?)(?=\s+(?:up\s+to|under|below|for|with|that|and|or|per|less|max|budget|around|at|no|which|where|starting|from|total|furnished|pets?|please|if|but|near|in|on|by|a|each)\b|[,.!?;:$]|$)/;
+// Every listing is in the Rutgers area, so "near Rutgers" doesn't narrow the search.
+const NOT_PLACES = new Set(['rutgers', 'rutgers university', 'ru', 'total', 'budget', 'my budget', 'a budget', 'campus', 'town', 'area', 'the area', 'city', 'house', 'a house', 'apartment', 'an apartment', 'building', 'a building', 'month', 'a month', 'person', 'rent', 'most', 'least', 'all', 'general', 'mind', 'my price range', 'price range', 'range']);
+const MONTHS = /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/;
+const REFINE = /^\s*(?:and|also|only|now|what\s+about|how\s+about|instead|make\s+it|change\s+(?:it|that)\s+to|actually|same\s+but|but)\b|\binstead\b/;
+const RESET = /^\s*(?:start\s+over|reset|clear|new\s+search|never\s*mind)\b/;
+
+const CHEAPEST = /\b(?:lowest|cheapest|least\s+expensive)\b/;
+
+/** Maps a place name (e.g. from Gemini) onto the listing data's spelling; drops ones that cover every listing. */
+export function canonicalArea(area: string, knownAreas: string[]): string | undefined {
+  const padded = ` ${normalizePlace(area)} `;
+  const known = knownAreas.find(name => name.split('/').map(normalizePlace).some(key => key && padded.includes(` ${key} `)));
+  if (known) return known;
+  const place = area.trim().toLowerCase().replace(/\s+campus$/, '');
+  return place && !NOT_PLACES.has(place) ? area.trim().slice(0, 80) : undefined;
+}
+
+const titleCase = (text: string) => text.replace(/\b[a-z]/g, letter => letter.toUpperCase());
+
+function readAmount(value: string, thousands?: string) {
+  const amount = Number(value.replace(/,/g, '')) * (thousands ? 1000 : 1);
+  return Number.isFinite(amount) && amount >= 100 && amount <= 100000 ? Math.round(amount) : null;
+}
+
+function takeBudget(text: string): { amount?: number; rest: string } {
+  for (const pattern of BUDGET_PATTERNS) {
+    for (const match of text.matchAll(pattern)) {
+      const amount = readAmount(match[1], match[2]);
+      if (amount != null) return { amount, rest: text.replace(match[0], ' ') };
+    }
+  }
+  return { rest: text };
+}
+
+function takeBeds(text: string): { beds?: SearchCriteria['beds']; rest: string } {
+  const match = text.match(BEDS);
+  if (match) {
+    const count = NUMBER_WORDS[match[2]] ?? Number(match[2]);
+    if (Number.isInteger(count) && count <= 20) {
+      const orMore = Boolean(match[1] || match[3] || match[4]);
+      return { beds: orMore ? { min: count } : { min: count, max: count }, rest: text.replace(match[0], ' ') };
+    }
+  }
+  const studio = text.match(STUDIO);
+  return studio ? { beds: { min: 0, max: 0 }, rest: text.replace(studio[0], ' ') } : { rest: text };
+}
+
+function findArea(text: string, knownAreas: string[], aboutHousing: boolean): string | undefined {
+  const padded = ` ${normalizePlace(text)} `;
+  const known = knownAreas.find(area => area.split('/').map(normalizePlace).some(key => key && padded.includes(` ${key} `)));
+  if (known) return known;
+  const match = aboutHousing ? text.match(PLACE) : null;
+  if (!match) return undefined;
+  const place = match[1].trim().replace(/\s+campus$/, '').replace(/[.'-]+$/, '').trim();
+  if (!place || NOT_PLACES.has(place) || MONTHS.test(place) || place.split(/\s+/).length > 5) return undefined;
+  return titleCase(place);
+}
+
+const normalize = (message: string) => message.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
+
+/** A whole-message short reply ("yes", "nope", "skip budget"), read without a model. */
+export function shortAnswer(message: string): ParsedSearch['answer'] {
+  const bare = normalize(message).replace(/[.!?]+$/, '').trim();
+  return ANSWERS.find(([pattern]) => pattern.test(bare))?.[1];
+}
+
+/** Whether the message names bedrooms in a form these rules read: "5 bedrooms", "5BR", "three-bed", "studio". */
+export function mentionsBedrooms(message: string): boolean {
+  const text = normalize(message);
+  return BEDS.test(text) || STUDIO.test(text) || takeBeds(takeBudget(text).rest).beds !== undefined;
+}
+
+/** A whole-message bedroom count, read without a model: "4", "four", "4+", "4 bedrooms", "a studio". */
+export function readBedCount(message: string): SearchCriteria['beds'] | undefined {
+  const text = normalize(message).replace(/[.!?]+$/, '')
+    .replace(/^(?:(?:i\s+(?:want|need)|make\s+it|just|only|a|an)\s+)+/, '').replace(/\s+(?:please|instead)$/, '').trim();
+  const bare = text.match(/^(\d{1,2}|one|two|three|four|five|six|seven|eight)\s*(\+|plus|or\s+more)?$/);
+  if (bare) {
+    const count = NUMBER_WORDS[bare[1]] ?? Number(bare[1]);
+    if (count > 20) return undefined;
+    return bare[2] ? { min: count } : { min: count, max: count };
+  }
+  const { beds, rest } = takeBeds(text);
+  return beds && !rest.trim() ? beds : undefined;
+}
+
+/** Rule-based interpreter for common renter phrasings; no network calls. */
+export const interpretLocally: SearchInterpreter = (message, context) => {
+  const text = normalize(message);
+  if (RESET.test(text)) return { reset: true };
+  const answer = shortAnswer(text);
+  if (answer) return { answer };
+  const notify = NOTIFY.test(text);
+  const request = notify && (DROP.test(text) || GOES_BELOW.test(text) || /\bprice[- ](?:drop\s+)?alert|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert/.test(text));
+  const interest = !notify && CONDITIONAL.test(text) && (DROP.test(text) || WERE_CHEAPER.test(text));
+  if (request || interest) {
+    const perBedAlert = PER_BED.test(text);
+    const totalAlert = TOTAL.test(text);
+    const alert: AlertRequest = {
+      kind: request ? 'request' : 'interest',
+      listing: alertListing(text),
+      below: takeBudget(text).amount,
+      basis: perBedAlert !== totalAlert ? (perBedAlert ? 'per_bed' : 'total') : undefined,
+    };
+    return { alert: Object.fromEntries(Object.entries(alert).filter(([, value]) => value !== undefined)) as AlertRequest };
+  }
+  const roomsOnly = ROOM.test(text);
+  // A room's price is its rent per bed.
+  const perBed = roomsOnly || PER_BED.test(text);
+  const total = TOTAL.test(text);
+  const budget = takeBudget(text);
+  const beds = takeBeds(budget.rest);
+  const parsed: ParsedSearch = {
+    area: findArea(beds.rest, context.knownAreas, HOUSING_WORDS.test(text)),
+    beds: beds.beds,
+    maxRent: budget.amount,
+    rentBasis: roomsOnly ? 'per_bed' : perBed !== total ? (perBed ? 'per_bed' : 'total') : undefined,
+    roomsOnly: roomsOnly || undefined,
+    listingType: /\bsub-?(?:leases?|lets?|letting)\b/.test(text) ? 'Sublease' : undefined,
+    furnished: /\bfurnished\b/.test(text.replace(/\bunfurnished\b/g, '')) || undefined,
+    pets: (/\bpets?\b|\bdogs?\b|\bcats?\b/.test(text) && !/\bno\s+pets?\b/.test(text)) || undefined,
+    refine: REFINE.test(text) || undefined,
+    show: CHEAPEST.test(text) ? 'cheapest' : undefined,
+  };
+  return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined)) as ParsedSearch;
+};

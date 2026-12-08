@@ -1,11 +1,19 @@
-import { Link, NavLink, Outlet } from 'react-router-dom';
+import { useMemo } from 'react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { ArrowUpRight, Check, Heart, House, LogOut, Plus, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isDemo } from '../lib/supabase';
+import { marketListings } from '../lib/sources';
 import { AuthModal } from './AuthModal';
+import { AskRentCheck } from './AskRentCheck';
+import { alertAccount, alertThreshold } from '../lib/priceAlerts';
 
 export function Layout() {
-  const { user, saved, signOut, authOpen, setAuthOpen, notice } = useApp();
+  const { user, saved, signOut, authOpen, setAuthOpen, notice, listings, loading, loadError, saveAlert } = useApp();
+  const { pathname } = useLocation();
+  // The same listings the Browse page shows. The bubble lives here, shown only on Browse, so its
+  // conversation survives opening a result and coming back.
+  const searchable = useMemo(() => [...listings, ...marketListings], [listings]);
   return <>
     <header className="site-header"><div className="header-inner">
       <Link className="brand" to="/" aria-label="RentCheck home"><span className="brand-icon"><House size={21} strokeWidth={1.8} /><Check size={11} className="brand-check" strokeWidth={3} /></span>rentcheck<span className="brand-dot">.</span></Link>
@@ -15,6 +23,8 @@ export function Layout() {
     <main><Outlet /></main>
     <footer className="site-footer"><div><Link className="footer-brand" to="/">rentcheck.</Link><p>A fresh start. A place to call yours.</p></div><div className="footer-right"><span>Made for your next move.</span><span>© {new Date().getFullYear()} RentCheck{isDemo && <span className="demo-pill">Demo</span>}</span></div></footer>
     {notice && <div className={`toast ${notice.error ? 'error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.error ? <X size={18} /> : <Check size={18} />}{notice.text}</div>}
+    <AskRentCheck listings={searchable} accountId={user?.id ?? null} listingsStatus={loading ? 'loading' : loadError ? 'error' : 'ready'} visible={pathname === '/'} account={alertAccount(user)} onSignIn={() => setAuthOpen(true)}
+      onSaveAlert={isDemo ? undefined : preview => saveAlert({ listingId: preview.listing.id, basis: preview.basis, threshold: alertThreshold(preview) })} />
     {authOpen && <AuthModal />}
   </>;
 }

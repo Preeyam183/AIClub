@@ -1,12 +1,16 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { demoListings, DEMO_USER_ID } from '../data/demo';
 import { isDemo, supabase } from '../lib/supabase';
 import type { Inquiry, Listing } from '../types';
+import { listAlerts, saveAlert as storeAlert, turnOffAlert as removeAlert } from '../lib/alertStore';
+import type { AlertInput, SavedAlert } from '../lib/alertStore';
 
-type AppUser = Pick<User, 'id' | 'email'>;
+// email_confirmed_at is set by Supabase once the address is verified (email-link sign-in verifies it).
+type AppUser = Pick<User, 'id' | 'email' | 'email_confirmed_at'>;
 type Notice = { text: string; error: boolean } | null;
+export type AlertsStatus = 'off' | 'loading' | 'ready' | 'error';
 interface AppState {
   user: AppUser | null;
   listings: Listing[];
@@ -26,6 +30,12 @@ interface AppState {
   sendInquiry: (listingId: string, message: string) => Promise<void>;
   demoSignIn: () => void;
   signOut: () => Promise<void>;
+  /** The signed-in renter's saved price-drop alerts ('off' when signed out or in demo mode). */
+  alerts: SavedAlert[];
+  alertsStatus: AlertsStatus;
+  loadAlerts: () => Promise<void>;
+  saveAlert: (input: Omit<AlertInput, 'userId'>) => Promise<SavedAlert>;
+  turnOffAlert: (id: string) => Promise<void>;
 }
 const AppContext = createContext<AppState | null>(null);
 
@@ -44,6 +54,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [loadError, setLoadError] = useState('');
   const [authOpen, setAuthOpen] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
+  const [alerts, setAlerts] = useState<SavedAlert[]>([]);
+  const [alertsStatus, setAlertsStatus] = useState<AlertsStatus>('off');
+  const alertsVersion = useRef(0);
+  // Whose alerts the list holds. A save or turn-off that finishes after a sign-out or account switch
+  // must not change the next account's list.
+  const alertsOwner = useRef<string | null>(null);
+  useLayoutEffect(() => { alertsOwner.current = user?.id ?? null; }, [user]);
   const saving = useRef(new Set<string>());
   const refreshVersion = useRef(0);
   const notify = useCallback((text: string, error = false) => setNotice({ text, error }), []);
@@ -94,6 +111,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void refresh();
     return () => { refreshVersion.current += 1; };
   }, [refresh]);
+
+  // Alerts load on their own, so a project without the alerts table still shows listings.
+  const loadAlerts = useCallback(async () => {
+    const version = ++alertsVersion.current;
+    if (!supabase || !user) { setAlerts([]); setAlertsStatus('off'); return; }
+    setAlertsStatus('loading');
+    try {
+      const next = await listAlerts(supabase);
+      if (version === alertsVersion.current) { setAlerts(next); setAlertsStatus('ready'); }
+    } catch { if (version === alertsVersion.current) setAlertsStatus('error'); }
+  }, [user]);
+  useEffect(() => {
+    void loadAlerts();
+    return () => { alertsVersion.current += 1; };
+  }, [loadAlerts]);
+
+  async function saveAlert(input: Omit<AlertInput, 'userId'>) {
+    if (!supabase || !user) throw new Error('Sign in to save alerts.');
+    if (!user.email || !user.email_confirmed_at) throw new Error('Alerts need a verified email address.');
+    const owner = user.id;
+    const alert = await storeAlert(supabase, { ...input, userId: owner });
+    if (alertsOwner.current === owner) setAlerts(previous => [alert, ...previous.filter(item => item.id !== alert.id && item.listing_id !== alert.listing_id)]);
+    return alert;
+  }
+
+  async function turnOffAlert(id: string) {
+    if (!supabase || !user) throw new Error('Sign in to manage your alerts.');
+    const owner = user.id;
+    await removeAlert(supabase, id);
+    if (alertsOwner.current === owner) setAlerts(previous => previous.filter(item => item.id !== id));
+  }
 
   async function toggleSaved(id: string) {
     if (!user) { setAuthOpen(true); return; }
@@ -237,7 +285,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     notify('You’ve signed out.');
   }
 
-  return <AppContext.Provider value={{ user, listings, saved, inquiries, loading, loadError, authOpen, setAuthOpen, notice, notify, refresh, toggleSaved, saveListing, setStatus, deleteListing, sendInquiry, demoSignIn, signOut }}>{children}</AppContext.Provider>;
+  return <AppContext.Provider value={{ user, listings, saved, inquiries, loading, loadError, authOpen, setAuthOpen, notice, notify, refresh, toggleSaved, saveListing, setStatus, deleteListing, sendInquiry, demoSignIn, signOut, alerts, alertsStatus, loadAlerts, saveAlert, turnOffAlert }}>{children}</AppContext.Provider>;
 }
 export function useApp() {
   const context = useContext(AppContext);
