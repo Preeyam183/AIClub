@@ -42,3 +42,20 @@ TOUR_RECONSTRUCTION_IMAGE="rentcheck-reconstruction:$reconstruction_revision" \
 From the repository root, run `npm ci` and `npm run dev -- --host 127.0.0.1`. Sign in to staging as the listing owner, create a listing, upload a permitted clip, and watch the job reach ready. Preview and explicitly publish it. Open the listing in a signed-out browser and verify that the scene loads. Move through the owner, second-account, rented, and unpublished cases in the acceptance procedures. Use the listing's ordinary photos to verify fallback behavior.
 
 Use `docker compose --env-file .env.local logs api worker` for progress and failures. Inspect the GPU and image versions before benchmarking. Run `docker compose --env-file .env.local down` to stop staging services.
+
+## CPU-only host
+
+COLMAP's dense stage needs CUDA. A host without an NVIDIA GPU can run the dense, mesh and texture stages with OpenMVS on the CPU instead (`services/ai/spatial/cpu_dense.py`). The output goes through the same Blender export, glTF validation and backend checks. Build the GPU image as above, then the CPU image on top of it:
+
+```sh
+docker build --platform linux/amd64 \
+  --build-arg BASE_IMAGE="rentcheck-reconstruction:$reconstruction_revision" \
+  -t "rentcheck-reconstruction:$reconstruction_revision-cpu" \
+  -f ../services/ai/spatial/Dockerfile.cpu ..
+TOUR_RECONSTRUCTION_IMAGE="rentcheck-reconstruction:$reconstruction_revision-cpu" \
+  docker compose -f compose.yaml -f compose.cpu.yaml --env-file .env.local up --build -d
+```
+
+For the benchmark, pass `--reconstruct staging/cpu-reconstruct.sh`. `RENTCHECK_RECONSTRUCTION_BACKEND` selects `gpu`, `cpu`, or `auto` (the default: COLMAP dense when an NVIDIA GPU is visible, otherwise OpenMVS if installed). On the CPU backend, SIFT extraction and matching are forced onto the CPU, since COLMAP's GPU SIFT can crash rather than fall back on a host without a GPU. The manifest records `"backend": "cpu"` and `pipelineVersion` `rentcheck-openmvs-cpu-1`.
+
+On a 2-core test machine with CPU-only COLMAP, a 20 s synthetic room clip took about 8 minutes: 100 s for sparse and 384 s for OpenMVS dense, mesh and texture. Real clips at full resolution will take longer; check the 30-minute limit with the benchmark on the target host. OpenMVS (v2.3.0, pinned, with a small fortify fix in `services/ai/spatial/openmvs/`) is AGPL-3.0 and runs as separate command-line tools.

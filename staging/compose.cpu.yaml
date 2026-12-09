@@ -1,0 +1,8 @@
+# CPU-only staging: use with the CPU reconstruction image (services/ai/spatial/Dockerfile.cpu).
+#   docker compose -f compose.yaml -f compose.cpu.yaml --env-file .env.local up --build -d
+# Needs Docker Compose 2.24+ for !reset.
+services:
+  worker:
+    gpus: !reset []
+    environment:
+      RENTCHECK_RECONSTRUCTION_BACKEND: cpu

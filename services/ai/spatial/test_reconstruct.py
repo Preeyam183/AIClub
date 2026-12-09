@@ -136,6 +136,7 @@ class ReconstructionTests(unittest.TestCase):
             patch.object(reconstruct, "overlapping_frames", return_value=31),
             patch.object(reconstruct, "sparse_scene", return_value=(output, [0, -1, 0], {"registeredFrames": 31})),
             patch.object(reconstruct, "dense_scene", return_value=output),
+            patch.object(reconstruct, "choose_backend", return_value="gpu"),
             patch.object(reconstruct, "command", side_effect=export),
             patch.object(reconstruct, "validate_glb", return_value=8),
             redirect_stdout(StringIO()) as status,
