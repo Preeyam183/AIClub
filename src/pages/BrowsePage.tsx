@@ -39,7 +39,7 @@ function ListingResults({ entries, returnTo }: { entries: CatalogEntry[]; return
     <div className="listing-grid">
       {entries.slice(0, limit).map(entry => entry.kind === 'landlord'
         ? <ListingCard key={entry.listing.id} listing={entry.listing} returnTo={returnTo} />
-        : <ImportedCard key={catalogId(entry.listing)} listing={entry.listing} />)}
+        : <ImportedCard key={catalogId(entry.listing)} listing={entry.listing} returnTo={returnTo} />)}
     </div>
     {entries.length > limit && <div className="more-results">
       <button className="button secondary" onClick={() => setLimit(value => value + 15)}>Show more listings <ArrowDown size={16} /></button>

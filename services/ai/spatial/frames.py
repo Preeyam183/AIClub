@@ -197,35 +197,27 @@ def sample_by_motion(video_path: str, max_side: int, target: float = 0.08,
 
 
 def keep_bridges(kept, dropped, max_gap_sec: float):
-    """Put back blurry frames that are the only thing filling a long gap.
-
-    Dropping every blurry frame can leave holes that break the reconstruction
-    into pieces. For any gap longer than max_gap_sec between kept frames, the
-    sharpest blurry frame inside it is restored and marked as a bridge.
-    """
-    blurry = sorted((f for f in dropped if f.get("dropped") == "blurry"),
-                    key=lambda f: f["time"])
-    if not blurry:
-        return kept, dropped
+    """Restore enough eligible blurry frames to span a gap where possible."""
     kept = sorted(kept, key=lambda f: f["time"])
-    times = [0.0] + [f["time"] for f in kept] + [float("inf")]
+    blurry = [f for f in dropped if f.get("dropped") == "blurry"]
+    times = [0.0, *(f["time"] for f in kept)]
     restored = []
-    for a, b in zip(times, times[1:]):
-        if b - a <= max_gap_sec:
-            continue
-        inside = [f for f in blurry if a < f["time"] < b]
-        if b == float("inf"):
-            inside = [f for f in inside if f["time"] - a > max_gap_sec]
-        if inside:
-            f = max(inside, key=lambda f: f["sharpness"])
-            f["bridge"] = True
-            restored.append(f)
-    for f in restored:
-        f.pop("dropped", None)
-    kept = sorted(kept + restored, key=lambda f: f["time"])
+    gaps = zip(times, [*times[1:], max((f["time"] for f in dropped), default=times[-1])])
+    for start, end in gaps:
+        candidates = [f for f in blurry if start < f["time"] <= end]
+        while end - start > max_gap_sec:
+            eligible = [f for f in candidates if start < f["time"] <= start + max_gap_sec + 1e-9]
+            if not eligible:
+                break
+            bridge = max(eligible, key=lambda f: (f["time"], f["sharpness"]))
+            bridge["bridge"] = True
+            restored.append(bridge)
+            start = bridge["time"]
+
+    for frame in restored:
+        frame.pop("dropped", None)
     restored_ids = {id(f) for f in restored}
-    dropped = [f for f in dropped if id(f) not in restored_ids]
-    return kept, dropped
+    return sorted(kept + restored, key=lambda f: f["time"]), [f for f in dropped if id(f) not in restored_ids]
 
 
 def filter_quality(frames, blur_ratio: float, dark: float, bright: float):
@@ -328,13 +320,16 @@ def run(video: str, out: str, mode: str, fps: float | None = None,
         kept, dups = remove_duplicates(kept, dup_dist)
         dropped += dups
 
+    coverage_times = [0.0, *(f["time"] for f in kept), max(0, total - 1) / video_fps]
+    longest_gap = max(b - a for a, b in zip(coverage_times, coverage_times[1:]))
     meta = {"video": str(video), "mode": mode, "select": select,
             "sample_fps": fps if select == "time" else None,
             **({"motion_target": motion_target, "min_overlap": min_overlap,
                 "min_gap_sec": min_gap_sec, "max_gap_sec": max_gap_sec,
                 "triggers": {t: sum(f.get("trigger") == t for f in sampled)
                              for t in ["start", "motion", "overlap", "max_gap"]},
-                "bridges": sum(bool(f.get("bridge")) for f in kept)}
+                "bridges": sum(bool(f.get("bridge")) for f in kept),
+                "longest_gap_sec": round(longest_gap, 3)}
                if select == "motion" else {}),
             "video_fps": round(video_fps, 2), "video_frames": total,
             "sampled": len(sampled)}

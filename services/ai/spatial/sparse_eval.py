@@ -29,7 +29,6 @@ Usage:
 
 import argparse
 import json
-import shutil
 import sys
 import time
 from pathlib import Path
@@ -49,15 +48,15 @@ MAX_REPROJECTION_ERROR = 2.0
 
 def sparse_metrics(image_dir: str, work_dir: str, max_image_size: int = 1600) -> dict:
     """Run COLMAP sparse reconstruction on image_dir and return metrics."""
-    import pycolmap
-
     image_dir, work = Path(image_dir), Path(work_dir)
-    if work.exists():
-        shutil.rmtree(work)
-    work.mkdir(parents=True)
+    if work.exists() or work.is_symlink():
+        raise SystemExit(f"Output already exists: {work}. Choose a new --work directory.")
     names = sorted(p.name for p in image_dir.glob("*.jpg"))
     if not names:
         raise SystemExit(f"No .jpg frames in {image_dir}")
+
+    import pycolmap
+    work.mkdir(parents=True)
 
     db = work / "database.db"
     started = time.monotonic()
@@ -66,8 +65,8 @@ def sparse_metrics(image_dir: str, work_dir: str, max_image_size: int = 1600) ->
     extraction.max_image_size = max_image_size
     pycolmap.extract_features(db, image_dir, image_names=names,
                               camera_mode=pycolmap.CameraMode.SINGLE,
-                              extraction_options=extraction)
-    pycolmap.match_sequential(db)
+                              extraction_options=extraction, device=pycolmap.Device.cpu)
+    pycolmap.match_sequential(db, device=pycolmap.Device.cpu)
     models = pycolmap.incremental_mapping(db, image_dir, work / "sparse")
 
     best = max(models.values(), key=lambda r: r.num_reg_images(), default=None)
@@ -108,11 +107,12 @@ def compare(video: str, out: str, max_side: int = 1600, fps: float = 3.0,
             min_gap: float = 0.25, max_gap: float = 1.5) -> dict:
     """Extract frames from one video with timer and motion selection, score both."""
     out = Path(out)
+    if out.exists() or out.is_symlink():
+        raise SystemExit(f"Output already exists: {out}. Choose a new output directory.")
+    out.mkdir(parents=True)
     results = {"video": str(video), "runs": {}}
     for select in ["time", "motion"]:
         fdir = out / select / "frames"
-        if fdir.exists():
-            shutil.rmtree(fdir)
         print(f"\n[{select}] extracting frames")
         m = frames.run(str(video), str(fdir), "reconstruction", fps=fps, max_side=max_side,
                        select=select, motion_target=motion_target, min_overlap=min_overlap,

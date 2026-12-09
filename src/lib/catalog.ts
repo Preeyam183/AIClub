@@ -1,7 +1,7 @@
 import snapshot from '../data/imported-listings.json';
 import type { Filters, Listing, ListingType } from '../types';
 import { marketOffer, pricePerBed, tierOf } from './sources';
-import { filterListings } from './listings';
+import { filterListings, money } from './listings';
 import { supabase } from './supabase';
 
 import type { ImportedListing } from '../../supabase/functions/_shared/price.ts';
@@ -17,6 +17,27 @@ export const campusAreas = ['College Ave', 'Cook/Douglass', 'Busch', 'Livingston
 export const demoCatalog: ImportedListing[] = snapshot;
 export const catalogId = (row: ImportedListing) => `${row.source}:${row.source_id}`;
 export const importedTitle = (row: ImportedListing) => row.complex_name || row.address || row.area || row.source_name;
+export const importedListingPath = (row: ImportedListing) =>
+  `/listings/imported/${encodeURIComponent(row.source)}/${encodeURIComponent(row.source_id)}`;
+
+export function importedRent({ price_monthly, price_max, price_basis }: ImportedListing) {
+  if (price_monthly == null) return { amount: 'Price on source site', basis: '' };
+  const amount = price_max != null && price_max > price_monthly
+    ? `${money(price_monthly)}–${money(price_max)}`
+    : money(price_monthly);
+  const basis = price_basis === 'per_room' ? ' per room per month'
+    : price_basis === 'per_unit' ? ' per unit per month' : ' per month';
+  return { amount, basis };
+}
+
+export function importedPriceCheckPath(row: ImportedListing) {
+  const params = new URLSearchParams();
+  if (row.price_monthly != null) params.set('price', String(row.price_monthly));
+  if (row.price_basis === 'per_room' || row.price_basis === 'per_unit') params.set('basis', row.price_basis);
+  if (row.bedrooms != null) params.set('beds', String(row.bedrooms));
+  if (row.area) params.set('area', row.area);
+  return params.size ? `/check?${params}` : '/check';
+}
 
 const importedKinds: Record<string, ListingType> = {
   lease_takeover: 'Lease', sublet: 'Sublease', room_for_rent: 'Rental', unit_for_rent: 'Rental',
@@ -32,14 +53,14 @@ export function sourceLink(value: string | null) {
   }
 }
 
-const isBrowsableOffer = (row: ImportedListing) =>
+export const isBrowsableImport = (row: ImportedListing) =>
   row.status === 'active' && (row.source_tier ?? 4) <= 4 && Boolean(sourceLink(row.source_url));
 
 /** Use the same active offers as Browse, with a known price and rent basis for comparison. */
 export function importedSearchListings(rows: ImportedListing[]): Listing[] {
   return rows.flatMap(row => {
     const type = importedKinds[row.listing_kind];
-    if (!type || !isBrowsableOffer(row)) return [];
+    if (!type || !isBrowsableImport(row)) return [];
     return marketOffer(row, catalogId(row), type) ?? [];
   });
 }
@@ -67,7 +88,7 @@ export function filterCatalog(listings: Listing[], imported: ImportedListing[], 
   }
   if (filters.source !== 'landlord') {
     const matches = imported.filter(row => {
-      if (!isBrowsableOffer(row)) return false;
+      if (!isBrowsableImport(row)) return false;
       if (filters.maxTier && (row.source_tier ?? 4) > Number(filters.maxTier)) return false;
       if (campus && ![row.nearest_campus, row.area].some(value => value?.toLowerCase().includes(campus))) return false;
       if (query && ![importedTitle(row), row.address, row.area, row.nearest_campus, row.zip_code,

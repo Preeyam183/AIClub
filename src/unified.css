@@ -184,8 +184,12 @@ input[type='checkbox'], .checkbox-label input { accent-color: var(--scarlet); }
 .type-badge:is(.lease, .sublease, .rental) { background: #fff; color: var(--ink); }
 .imported-visual { display: grid; place-items: center; color: var(--scarlet-dark); background: radial-gradient(ellipse at 45% 10%, #ffeff0, #f1e2de); }
 .source-note { margin-bottom: 6px; }
-.imported-card .card-facts:empty { display: none; }
+.imported-card { position: relative; }
+.imported-details-link::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.imported-details-link:focus-visible::after { outline: 3px solid var(--scarlet-dark); outline-offset: -3px; }
+.imported-card .card-facts { flex-wrap: wrap; gap: 8px 14px; }
 .imported-actions { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.imported-actions a { position: relative; }
 .imported-actions .button { font-size: 13px; }
 
 .price-page { padding-block: 48px 72px; }
@@ -215,6 +219,9 @@ input[type='checkbox'], .checkbox-label input { accent-color: var(--scarlet); }
 .details-lead { padding: 12px 0 24px; }
 .details-lead h1 { font-size: clamp(32px, 5vw, 58px); line-height: 1.06; margin: 7px 0 8px; }
 .details-lead .detail-address { margin-bottom: 0; min-height: 25px; }
+.imported-detail-columns { margin-top: 0; }
+.imported-detail-columns .detail-facts { margin: 0 0 16px; }
+.imported-detail-columns .detail-section > p { margin-top: 10px; }
 .detail-photo .photo-arrow { min-width: 44px; min-height: 44px; }
 .detail-photo { border-radius: 20px; background: var(--soft); }
 .contact-card, .management-card, .inquiry-card, .modal { border-radius: 18px; border-color: var(--line); }

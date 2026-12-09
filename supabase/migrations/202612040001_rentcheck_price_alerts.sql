@@ -74,7 +74,7 @@ create policy "Renters can turn off their own price alerts"
   using ((select auth.uid()) = user_id);
 
 -- Signed-out visitors get no access at all.
-revoke all on public.rentcheck_price_alerts from anon, authenticated;
+revoke all on public.rentcheck_price_alerts from public, anon, authenticated;
 grant select, insert, update, delete on public.rentcheck_price_alerts to authenticated;
 
 commit;

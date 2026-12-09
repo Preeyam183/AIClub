@@ -277,8 +277,8 @@ def run(src: str, out: str | None = None, score: float = 0.6, pad: float = 0.35,
         out_dir = Path(out) if out else src.with_name(src.name + "_private")
         if out_dir.resolve() == src.resolve():
             raise SystemExit("Output folder must be different from the input folder.")
-        if out_dir.exists():
-            shutil.rmtree(out_dir)
+        if out_dir.exists() or out_dir.is_symlink():
+            raise SystemExit(f"Output already exists: {out_dir}. Choose a new --out directory.")
         out_dir.mkdir(parents=True)
         targets = [(p, out_dir / p.name) for p in files]
         report_path = out_dir / "privacy.json"
@@ -288,6 +288,9 @@ def run(src: str, out: str | None = None, score: float = 0.6, pad: float = 0.35,
             raise SystemExit("Output file must be different from the input file.")
         targets = [(src, out_file)]
         report_path = out_file.with_suffix(".privacy.json")
+        for path in (out_file, report_path):
+            if path.exists() or path.is_symlink():
+                raise SystemExit(f"Output already exists: {path}. Choose a new --out file.")
 
     finder = finder or FaceFinder(get_model(model), score)
 

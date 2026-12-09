@@ -5,8 +5,7 @@ import { ArrowLeft, ArrowRight, Bath, BedDouble, CalendarDays, Check, ChevronLef
 import { useApp, errorText } from '../context/AppContext';
 import { bedroomLabel, dateLabel, money } from '../lib/listings';
 import { isDemo } from '../lib/supabase';
-import { ImportedCard } from '../components/ImportedCard';
-import { useCatalog } from '../lib/useCatalog';
+import { ImportedListingPage } from './ImportedListingPage';
 import { EmptyState } from '../components/Layout';
 import { Modal } from '../components/Modal';
 import { ListingTour } from '../components/TourPanel';
@@ -15,18 +14,8 @@ import { connectedTours, tourEnabled } from '../lib/tours';
 
 export function ListingPage() {
   const { id } = useParams();
-  if (id?.startsWith('nb-')) return <ImportedListingPage sourceId={id.slice(3)} />;
+  if (id?.startsWith('nb-')) return <ImportedListingPage legacySourceId={id.slice(3)} />;
   return <LandlordListingPage key={id} id={id} />;
-}
-
-function ImportedListingPage({ sourceId }: { sourceId: string }) {
-  const { rows, loading, error, retry } = useCatalog();
-  const listing = rows.find(row => row.source === 'property_site' && row.source_id === 'site-' + sourceId);
-  return <div className="page-width interior-page"><Link className="back-link" to="/"><ArrowLeft size={16} />Back to places</Link>
-    {loading ? <p role="status">Loading listing…</p> : error ? <EmptyState title="The catalog is unavailable" description="Try loading the listing again." action="Try again" onClick={retry} />
-      : listing ? <div className="listing-grid"><ImportedCard listing={listing} /></div>
-      : <EmptyState title="This listing is unavailable" description="Browse current places from RentCheck and other sources." action="Browse listings" />}
-  </div>;
 }
 
 function LandlordListingPage({ id }: { id: string | undefined }) {

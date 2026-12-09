@@ -4,8 +4,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppProvider } from '../context/AppContext';
 import { Layout } from '../components/Layout';
 import { AuthModal } from '../components/AuthModal';
+import { ImportedCard } from '../components/ImportedCard';
 import { BrowsePage } from './BrowsePage';
 import { PriceCheckPage } from './PriceCheckPage';
+import { ImportedListingPage } from './ImportedListingPage';
 import { ListingPage } from './ListingPage';
 import { ListingFormPage } from './ListingFormPage';
 import { MyListingsPage } from './MyListingsPage';
@@ -15,6 +17,7 @@ import { AlertPreviewCard, EXAMPLES, GREETING, RentalSearchChat } from '../compo
 import { marketFixtures } from '../lib/rentalSearchFixtures';
 import { ChatSession } from '../lib/chatSession';
 import { listingPrice } from '../lib/rentalSearch';
+import { demoCatalog, importedListingPath, importedTitle, isBrowsableImport, sourceLink } from '../lib/catalog';
 
 // Keep page tests deterministic and offline even after a developer adds real
 // project credentials to .env.local.
@@ -27,7 +30,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function render(path: string) {
-  return renderToString(<MemoryRouter initialEntries={[path]}><AppProvider><Routes><Route element={<Layout />}><Route index element={<BrowsePage />} /><Route path="check" element={<PriceCheckPage />} /><Route path="listings/new" element={<ListingFormPage />} /><Route path="listings/:id" element={<ListingPage />} /><Route path="listings/:id/edit" element={<ListingFormPage />} /><Route path="my-listings" element={<MyListingsPage />} /><Route path="saved" element={<SavedPage />} /></Route></Routes></AppProvider></MemoryRouter>);
+  return renderToString(<MemoryRouter initialEntries={[path]}><AppProvider><Routes><Route element={<Layout />}><Route index element={<BrowsePage />} /><Route path="check" element={<PriceCheckPage />} /><Route path="listings/new" element={<ListingFormPage />} /><Route path="listings/imported/:source/:sourceId" element={<ImportedListingPage />} /><Route path="listings/:id" element={<ListingPage />} /><Route path="listings/:id/edit" element={<ListingFormPage />} /><Route path="my-listings" element={<MyListingsPage />} /><Route path="saved" element={<SavedPage />} /></Route></Routes></AppProvider></MemoryRouter>);
 }
 function signIn() { localStorage.setItem('rentcheck-user-v1', JSON.stringify({ id: DEMO_USER_ID, email: 'you@example.com' })); }
 
@@ -133,6 +136,36 @@ describe('page rendering', () => {
     expect(html).toContain(GREETING);
     for (const example of EXAMPLES) expect(html).toContain(`>${example}</button>`);
     expect(html).toContain('aria-label="Close Ask RentCheck"');
+  });
+  it('links imported cards to their detail pages and keeps the original source accessible', () => {
+    const browse = render('/?source=imported');
+    const links = browse.matchAll(/href="(\/listings\/imported\/[^"]+)"/g);
+    const paths = Array.from(links, match => match[1]);
+    expect(paths.length).toBeGreaterThan(1);
+    const listing = demoCatalog.find(row => paths.includes(importedListingPath(row)))!;
+    const detail = render(importedListingPath(listing));
+    expect(detail).toContain('Imported listing');
+    expect(detail).toContain(importedTitle(listing));
+    expect(detail).toContain(`href="${sourceLink(listing.source_url)}"`);
+    expect(detail).toContain('Check this price');
+    expect(detail).not.toContain('Contact the owner');
+  });
+  it('still opens old imported bookmarks and handles missing imported listings', () => {
+    const listing = demoCatalog.find(row => row.source === 'property_site' && isBrowsableImport(row))!;
+    expect(render(`/listings/nb-${listing.source_id.replace(/^site-/, '')}`)).toContain(importedTitle(listing));
+    expect(render('/listings/imported/property_site/missing')).toContain('This listing is unavailable');
+  });
+  it('shows supplied imported listing facts without inventing missing values', () => {
+    const renderCard = (facts: Pick<(typeof demoCatalog)[number], 'bedrooms' | 'bathrooms' | 'square_feet'>) =>
+      renderToString(<MemoryRouter><ImportedCard listing={{ ...demoCatalog[0], ...facts }} returnTo="/" /></MemoryRouter>);
+    const complete = renderCard({ bedrooms: 0, bathrooms: 1.5, square_feet: 1020 }).replaceAll('<!-- -->', '');
+    expect(complete).toContain('Studio');
+    expect(complete).toContain('1.5 baths');
+    expect(complete).toContain('1,020 sqft');
+    const partial = renderCard({ bedrooms: 2, bathrooms: null, square_feet: null });
+    expect(partial).toContain('2 beds');
+    expect(partial).not.toContain('sqft');
+    expect(renderCard({ bedrooms: null, bathrooms: null, square_feet: null })).toContain('Beds, baths, and size not listed');
   });
   it('opens every sample listing directly and handles missing listings', () => {
     for (const item of demoListings) {

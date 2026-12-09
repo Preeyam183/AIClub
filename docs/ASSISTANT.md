@@ -11,7 +11,7 @@ GLB tour ──► TourViewer ──► extractSceneFacts()  ──► rooms + f
                  └──────────── ListingAssistant ◄── answerQuestion()  (in the browser, exact maths)
                                       │
                                       └─ optional fallback for signed-in users when enabled
-                                         ──► Supabase Edge Function ──► Claude (public listing facts)
+                                         ──► Supabase Edge Function ──► Gemini (public listing facts)
 ```
 
 - `src/lib/sceneFacts.ts` reads labelled rooms and objects out of a loaded tour. Room size = its floor's footprint. Furniture size = its bounding box in its own frame, so a rotated couch still reports length × depth.
@@ -19,7 +19,7 @@ GLB tour ──► TourViewer ──► extractSceneFacts()  ──► rooms + f
 - `src/components/TourViewer.tsx` shows room name labels, and highlights and pans to whatever the answer is about (rooms in green, furniture in orange).
 - `src/components/ListingAssistant.tsx` is the chat. A size question asked before the tour has loaded opens the tour, waits for the measurements, then answers.
 
-The optional Edge Function requires VITE_ASSISTANT_ENABLED=true in the frontend and ANTHROPIC_API_KEY and RENTCHECK_ASSISTANT_MODEL in Supabase. It reads published listing facts from Postgres. The built-in assistant handles supported tour measurements and local demo answers. In the connected app, price estimates come from the hosted price-check function.
+The optional Edge Function requires VITE_ASSISTANT_ENABLED=true in the frontend and GEMINI_API_KEY and optional RENTCHECK_GEMINI_MODEL in Supabase. It reads published listing facts from Postgres. The built-in assistant handles supported tour measurements and local demo answers. In the connected app, price estimates come from the hosted price-check function.
 
 ## Demo apartments
 

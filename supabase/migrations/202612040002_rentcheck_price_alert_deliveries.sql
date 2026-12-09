@@ -83,6 +83,6 @@ create index rentcheck_price_alert_deliveries_user on public.rentcheck_price_ale
 
 -- Server-side only: row-level security on, no policies, no access for the app's API roles.
 alter table public.rentcheck_price_alert_deliveries enable row level security;
-revoke all on public.rentcheck_price_alert_deliveries from anon, authenticated;
+revoke all on public.rentcheck_price_alert_deliveries from public, anon, authenticated;
 
 commit;

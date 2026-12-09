@@ -197,10 +197,13 @@ def contact_sheet(picks, folder: Path, out: Path, thumb_w: int = 360):
 def run(frames_dir: str, per_room: int = 2, min_score: float = 0.45,
         min_gap_sec: float = 3.0, max_similar: int = 16, use_clip: bool = True,
         rooms_file: str = "rooms.json", batch: int = 16, quality=None,
-        max_clip_sim: float = 0.92, merge_rooms: bool = True) -> dict:
+        max_clip_sim: float = 0.92, merge_rooms: bool = True, out: str | None = None) -> dict:
     from PIL import Image
 
     folder = Path(frames_dir)
+    out_dir = Path(out) if out else folder / "listing"
+    if out_dir.exists() or out_dir.is_symlink():
+        raise SystemExit(f"Output already exists: {out_dir}. Choose a new --out directory.")
     manifest = json.loads((folder / "manifest.json").read_text())
     rpath = folder / rooms_file
     if not rpath.exists():
@@ -253,10 +256,7 @@ def run(frames_dir: str, per_room: int = 2, min_score: float = 0.45,
                        "hash": dhash(img), "emb": cs.get("emb"),
                        "original_room": f.get("original_room", f["room"])})
 
-    out_dir = folder / "listing"
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    out_dir.mkdir()
+    out_dir.mkdir(parents=True)
 
     def too_close(c, k):
         """Same view as an existing pick? Checked across rooms, so the dining
@@ -318,6 +318,7 @@ def run(frames_dir: str, per_room: int = 2, min_score: float = 0.45,
 
 def main():
     p = argparse.ArgumentParser(description="Pick the best listing photos per room.")
+    p.add_argument("--out", help="new output directory (default: listing inside frames_dir)")
     p.add_argument("frames_dir")
     p.add_argument("--per-room", type=int, default=2)
     p.add_argument("--min-score", type=float, default=0.45,
@@ -338,7 +339,7 @@ def main():
 
     r = run(a.frames_dir, a.per_room, a.min_score, a.min_gap, a.max_similar,
             not a.no_clip, a.rooms_file, max_clip_sim=a.max_clip_sim,
-            merge_rooms=not a.no_merge)
+            merge_rooms=not a.no_merge, out=a.out)
     print(f"\nPicked {len(r['picks'])} photos:")
     for pk in r["picks"]:
         pt = pk["parts"]

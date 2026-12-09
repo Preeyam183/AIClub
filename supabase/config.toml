@@ -14,3 +14,9 @@ verify_jwt = true
 
 [functions.tours]
 verify_jwt = false
+
+[functions.rental-search]
+verify_jwt = true
+
+[functions.price-alert-worker]
+verify_jwt = false

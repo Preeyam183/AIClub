@@ -68,7 +68,7 @@ const DUE_ALERTS = `
     and ($1::uuid is null or a.listing_id = $1::uuid)
     and ($2::text is null or lower(u.email) = lower($2::text))
     and ($3::uuid is null or a.id = $3::uuid)
-  order by a.created_at, a.id`;
+  order by a.created_at, a.id limit $4::integer`;
 
 /** The same email for the same drop gets the same key; a different email never does. */
 export function idempotencyKey(alertId: string, listedPrice: number, email: Pick<PriceDropEmail, 'from' | 'to' | 'subject' | 'text'>): string {
@@ -198,10 +198,10 @@ export interface DispatchResult {
   stopped?: string;
 }
 
-export async function prepareDeliveries({ query, siteUrl, from, now = () => new Date(), scope, alertId = null }: {
-  query: Query; siteUrl: string; from: string; now?: () => Date; scope?: DeliveryScope; alertId?: string | null;
+export async function prepareDeliveries({ query, siteUrl, from, now = () => new Date(), scope, alertId = null, limit = null }: {
+  query: Query; siteUrl: string; from: string; now?: () => Date; scope?: DeliveryScope; alertId?: string | null; limit?: number | null;
 }): Promise<number> {
-  const { rows } = await query<DueAlert>(DUE_ALERTS, [...scopeParams(scope), alertId]);
+  const { rows } = await query<DueAlert>(DUE_ALERTS, [...scopeParams(scope), alertId, limit]);
   let prepared = 0;
   for (const alert of rows) {
     const email = priceDropEmail(alert, siteUrl, from);

@@ -13,7 +13,7 @@ export function Layout() {
   const { user, saved, signOut, authOpen, setAuthOpen, notice, listings, loading, loadError, saveAlert } = useApp();
   const { pathname } = useLocation();
   const onBrowse = pathname === '/';
-  const catalog = useCatalog(onBrowse);
+  const catalog = useCatalog(onBrowse || pathname.startsWith('/listings/imported/') || pathname.startsWith('/listings/nb-'));
   const searchable = useMemo(() => [...listings, ...importedSearchListings(catalog.rows)], [listings, catalog.rows]);
   // Whether the open sign-in dialog came from an alert's Sign in button. Only then is the waiting alert
   // draft tied to the email the link goes to; any other sign-in can't pick the draft up.
@@ -29,7 +29,7 @@ export function Layout() {
     <main id="main-content" tabIndex={-1}><Outlet context={catalog} /></main>
     <footer className="site-footer"><div><Link className="footer-brand" to="/">rentcheck.</Link><p>Housing near Rutgers–New Brunswick</p></div><div className="footer-right"><Link to="/sources">Listing sources</Link><span>© {new Date().getFullYear()} RentCheck{isDemo && <span className="demo-pill">Demo</span>}</span></div></footer>
     {notice && <div className={`toast ${notice.error ? 'error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.error ? <X size={18} /> : <Check size={18} />}{notice.text}</div>}
-    <AskRentCheck listings={searchable} accountId={user?.id ?? null} listingsStatus={loading ? 'loading' : loadError ? 'error' : 'ready'} visible={onBrowse} account={alertAccount(user)} onSignIn={() => { setAuthForAlert(true); setAuthOpen(true); }}
+    <AskRentCheck listings={searchable} accountId={user?.id ?? null} listingsStatus={loading || catalog.loading ? 'loading' : loadError || catalog.error ? 'error' : 'ready'} visible={onBrowse} account={alertAccount(user)} onSignIn={() => { setAuthForAlert(true); setAuthOpen(true); }}
       onSaveAlert={isDemo ? undefined : preview => saveAlert({ listingId: preview.listing.id, basis: preview.basis, threshold: alertThreshold(preview) })} />
     {authOpen && <AuthModal onLinkSent={authForAlert ? email => bindAlertDraft(browserStorage(), email) : undefined} />}
   </>;

@@ -10,7 +10,7 @@ RentCheck is a Rutgers–New Brunswick rental marketplace. Browse landlord posts
 
 Use the existing AIClub project in Supabase. Set the project URL and publishable key in the Vite variables from the example file. Add the Vite origin, normally http://localhost:5173, to the project’s Auth redirect allowlist for email-link sign-in. Leaving both variables blank opens the demo with local browser state, illustrative listings, and the bundled catalog.
 
-Open **Sample 3D tour** from Browse to explore a sample apartment without a worker. Real walkthrough uploads are disabled until a worker is selected and verified. The assistant answers listed facts and supported sample measurements without an API key. See [3D architecture](docs/3D_TOUR_ARCHITECTURE.md) and [assistant behavior](docs/ASSISTANT.md).
+Open **Sample 3D tour** from Browse to explore a sample apartment without a worker. Real walkthrough uploads are disabled until a worker is selected and verified. The assistant answers listed facts and supported sample measurements without an API key. See [3D architecture](docs/3D_TOUR_ARCHITECTURE.md), the [CPU worker runbook](staging/README.md#cpu-only-host), and [assistant behavior](docs/ASSISTANT.md). Motion-based keyframes, listing photo selection, and face blurring are opt-in CV tools. Review blur results before using any image publicly.
 
 ## Hosted backend
 
@@ -20,11 +20,11 @@ The [Edge Functions](supabase/functions) handle marketplace changes, price check
 
 ## Ask RentCheck
 
-Open the **Ask RentCheck** bubble on Browse to search by area, bedrooms, and budget. The chat uses the same posted listings and imported catalog as Browse. Matches for imported offers open the source site. Search uses built-in rules by default. Set `VITE_ASSISTANT_API_ORIGIN` to the [optional Gemini service](services/assistant/README.md) to enable Gemini interpretation.
+Open the **Ask RentCheck** bubble on Browse to search by area, bedrooms, and budget. The chat uses the same posted listings and imported catalog as Browse. Matches for imported offers link to their sources. Browse cards open RentCheck details. Search uses the built-in interpreter by default. To add Gemini for signed-in renters, set `GEMINI_API_KEY` on the existing Supabase project and build the frontend with `VITE_ASSISTANT_ENABLED=true`. Set `RENTCHECK_GEMINI_MODEL` on Supabase to override the default. The search function interprets the current question and filters, then the frontend matches results against the same catalog as Browse.
 
 ## Price-drop alert emails
 
-Renters can save an alert for a listing posted on RentCheck. The [worker](supabase/jobs/priceAlertCheck.ts) records each new qualifying price drop and sends it through [Resend](supabase/jobs/emailProvider.ts). It uses an idempotency key to guard against duplicate sends. Automatic delivery needs a hosted worker and schedule.
+Renters can save an alert for a listing posted on RentCheck. The [worker](supabase/jobs/priceAlertCheck.ts) records each new qualifying price drop and sends it through [Resend](supabase/jobs/emailProvider.ts). It uses an idempotency key to guard against duplicate sends. The Supabase `price-alert-worker` endpoint is available for a private scheduler. Delivery requires a verified Resend sender, a least-privilege server database connection, `RENTCHECK_ALERT_JOB_TOKEN`, and `RENTCHECK_ALERT_DELIVERY_ENABLED=true`. Keep delivery disabled until the provider and schedule have been tested. Saved alerts work independently of delivery.
 
 - `npm run alerts:dry-run` runs the worker with local test data and a fake email provider.
 - `npm run alerts:send-test -- --listing <listing id> --to <verified recipient>` checks settings without connecting. Add `--send` to queue and send at most one email for that listing and recipient.
