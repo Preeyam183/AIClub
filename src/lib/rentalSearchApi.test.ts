@@ -1,14 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { demoListings } from '../data/demo';
-import { marketListings } from './sources';
+import { marketFixtures } from './rentalSearchFixtures';
 import { listingName, searchListings } from './rentalSearch';
-import { createRemoteInterpreter, sanitizeParsedSearch } from './rentalSearchApi';
+import { createRemoteInterpreter, RENTAL_SEARCH_TIMEOUT_MS, sanitizeParsedSearch } from './rentalSearchApi';
 import { BEDS_COUNT_QUESTION, NO_MATCH_FOLLOW_UP, replyToRenter } from './searchChat';
 import type { ChatReply, ChatState } from './searchChat';
 import type { SearchInterpreter } from './searchInterpreter';
 import type { Listing } from '../types';
 
-const listings: Listing[] = [...demoListings, ...marketListings];
+const listings: Listing[] = [...demoListings, ...marketFixtures];
 const ORIGIN = 'http://assistant.test';
 type Sent = { url: string; body: { message: string; context: Record<string, unknown> } };
 
@@ -138,6 +138,59 @@ describe('falling back to local search', () => {
     const interpret = createRemoteInterpreter({ origin: ORIGIN, fetch, timeoutMs: 20 });
     const { replies } = await converse(interpret, LOCAL_EXAMPLE);
     expect(ids(replies[0])).toEqual(LOCAL_IDS);
+  });
+
+  it('falls back when the answer starts but its body stalls, and aborts the request', async () => {
+    let aborted = false;
+    const fetch = ((_url: string, init: RequestInit) => Promise.resolve({
+      ok: true, status: 200,
+      json: () => new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => {
+        aborted = true;
+        reject(new DOMException('Aborted', 'AbortError'));
+      })),
+    })) as unknown as typeof globalThis.fetch;
+    const interpret = createRemoteInterpreter({ origin: ORIGIN, fetch, timeoutMs: 20 });
+    const { replies } = await converse(interpret, LOCAL_EXAMPLE);
+    expect(aborted).toBe(true);
+    expect(ids(replies[0])).toEqual(LOCAL_IDS);
+  });
+
+  it('falls back on the service’s own timeout (504) and asks it again next time', async () => {
+    const tooLong = new Response('{"detail":"Rental search AI took too long."}', { status: 504 });
+    const { sent, interpret } = mockService(tooLong, { beds: { min: 3, max: 3 }, refine: true });
+    const { replies } = await converse(interpret, LOCAL_EXAMPLE, 'Actually, make it three bedrooms');
+    expect(sent).toHaveLength(2);
+    expect(ids(replies[0])).toEqual(LOCAL_IDS);
+    expect(replies[1]).toMatchObject({ kind: 'results', criteria: { beds: { min: 3, max: 3 } } });
+  });
+
+  it('waits 8 seconds by default, longer than the service’s 6-second deadline', async () => {
+    expect(RENTAL_SEARCH_TIMEOUT_MS).toBe(8000);
+    vi.useFakeTimers();
+    try {
+      let aborted = false;
+      const fetch = ((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => { aborted = true; reject(new DOMException('Aborted', 'AbortError')); });
+      })) as typeof globalThis.fetch;
+      const local = { beds: { min: 1, max: 1 } };
+      const pending = createRemoteInterpreter({ origin: ORIGIN, fetch, fallback: async () => local })(LOCAL_EXAMPLE, {} as never);
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(aborted).toBe(true);
+      expect(await pending).toBe(local);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses local search while rate limited (429), then asks the service again on the next message', async () => {
+    const limited = new Response('{"detail":"Too many rental-search requests. Try again shortly."}', { status: 429, headers: { 'Retry-After': '30' } });
+    const { sent, interpret } = mockService(limited, { beds: { min: 3, max: 3 }, refine: true });
+    const { replies } = await converse(interpret, LOCAL_EXAMPLE, 'Actually, make it three bedrooms');
+    expect(sent).toHaveLength(2);
+    expect(ids(replies[0])).toEqual(LOCAL_IDS);
+    expect(replies[1]).toMatchObject({ kind: 'results', criteria: { area: 'College Ave', beds: { min: 3, max: 3 } } });
   });
 
   it('stops calling a service that has no Gemini key (503) and keeps the room-only search working', async () => {

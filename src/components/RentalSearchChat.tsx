@@ -1,21 +1,23 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell, Search, Send, X } from 'lucide-react';
 import type { Listing } from '../types';
+import { sourceLink } from '../lib/catalog';
 import { matchSummary, priceLabel } from '../lib/rentalSearch';
 import { ALERT_SAVED, alertCondition } from '../lib/priceAlerts';
 import type { AlertAccount, AlertPreview, ListingsStatus } from '../lib/priceAlerts';
-import { ChatSession } from '../lib/chatSession';
-import type { AlertSaveState } from '../lib/chatSession';
-import type { SearchInterpreter } from '../lib/searchInterpreter';
-import { rentalSearchInterpreter } from '../lib/rentalSearchApi';
-
-export type { AlertSaveState };
+import type { AlertSaveState, ChatSession } from '../lib/chatSession';
 
 export const GREETING = 'Hi! What kind of place are you looking for?';
 // Each of these returns listings from the bundled data (checked in rentalSearch.test.ts).
 export const EXAMPLES = ['Two bedrooms near College Ave up to $1,200 per bed', 'Studio near College Ave under $1,500', 'A room near College Ave under $900'];
+
+function SearchListingLink({ listing }: { listing: Listing }) {
+  if (!listing.source) return <Link to={`/listings/${listing.id}`}>{listing.title}</Link>;
+  const href = sourceLink(listing.source.url);
+  return href ? <a href={href} target="_blank" rel="noopener noreferrer">{listing.title}</a> : <span>{listing.title}</span>;
+}
 
 function previewStatusLine(preview: AlertPreview, save: AlertSaveState) {
   if (save.status === 'saved') return ALERT_SAVED;
@@ -37,7 +39,7 @@ export function AlertPreviewCard({ preview, onSignIn, save = { status: 'idle' },
   const canSave = preview.saving === 'saveable' && Boolean(preview.email) && Boolean(onSave) && !saved;
   return <section className={`alert-preview${saved ? ' is-saved' : ''}`} aria-label={saved ? 'Saved price-drop alert' : 'Price-drop alert preview'}>
     <p className="alert-preview-label"><Bell size={13} aria-hidden="true" />{`Price-drop alert · ${saved ? 'Saved' : 'Preview'}`}</p>
-    <Link to={`/listings/${preview.listing.id}`}>{preview.listing.title}</Link>
+    <SearchListingLink listing={preview.listing} />
     <dl>
       <div><dt>Listed now</dt><dd>{priceLabel(preview.price)}</dd></div>
       <div><dt>Email when</dt><dd>{alertCondition(preview)}</dd></div>
@@ -54,24 +56,16 @@ export function AlertPreviewCard({ preview, onSignIn, save = { status: 'idle' },
 
 /**
  * Chat that turns a renter's description into links to matching listings. The conversation lives in
- * a ChatSession: pass one to keep it beyond this component (the Ask RentCheck bubble does), or let
- * the chat make its own.
+ * `session`, which the caller keeps up to date with the account and listings.
  */
-export function RentalSearchChat({ listings, listingsStatus = 'ready', interpret = rentalSearchInterpreter, headingId, onClose, accountId = null, account = null, onSignIn, onAlertRestored, onSaveAlert, session }: {
-  listings: Listing[]; listingsStatus?: ListingsStatus; interpret?: SearchInterpreter; headingId: string; onClose?: () => void;
+export function RentalSearchChat({ session: chat, listings, listingsStatus = 'ready', headingId, onClose, accountId = null, account = null, onSignIn, onAlertRestored }: {
+  session: ChatSession; listings: Listing[]; listingsStatus?: ListingsStatus; headingId: string; onClose?: () => void;
   accountId?: string | null; account?: AlertAccount | null; onSignIn?: () => void;
   /** Called when a signed-in renter's alert preview is brought back, so the bubble can open to show it. */
   onAlertRestored?: () => void;
-  /** Saves an alert from a preview. Without it (demo mode), every alert stays a preview. */
-  onSaveAlert?: (preview: AlertPreview) => Promise<unknown>;
-  /** A conversation kept by the caller, which also keeps it up to date with the account. */
-  session?: ChatSession;
 }) {
-  const [own] = useState(() => session ? null : new ChatSession({ listings, listingsStatus, accountId, account, interpret, onSaveAlert }));
-  const chat = session ?? own!;
-  // Before paint, so a different account never sees the last one's conversation, even for a frame.
-  useLayoutEffect(() => { own?.update({ listings, listingsStatus, accountId, account, interpret, onSaveAlert }); });
   const { messages, busy, saves, generation } = useSyncExternalStore(chat.subscribe, chat.getView, chat.getView);
+  const claimVersion = useSyncExternalStore(chat.subscribe, chat.getClaimVersion, chat.getClaimVersion);
   const [draft, setDraft] = useState('');
   const log = useRef<HTMLOListElement>(null);
   const inputId = useId();
@@ -87,13 +81,13 @@ export function RentalSearchChat({ listings, listingsStatus = 'ready', interpret
     if (list && latest) list.scrollTop = latest.offsetTop - 4;
   }, [messages, busy]);
 
-  // An alert waiting for the renter's email is finished as soon as they sign in with a verified one:
-  // from this conversation, or from the short-lived draft kept while they followed an email link.
-  // Signing in reloads the listings, so this runs again when they arrive.
+  // An alert waiting for the renter's email is finished once they sign in with a verified one and the
+  // draft is shown to be theirs: from this conversation, or from the short-lived draft kept while they
+  // followed an email link. Signing in reloads the listings, so this runs again when they arrive.
   useEffect(() => {
     if (chat.recover()) onAlertRestored?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat, accountId, account?.email, account?.emailVerified, listings, listingsStatus]);
+  }, [chat, accountId, account?.email, account?.emailVerified, listings, listingsStatus, claimVersion]);
 
   const send = (text: string) => { void chat.send(text); setDraft(''); };
 
@@ -131,7 +125,7 @@ export function RentalSearchChat({ listings, listingsStatus = 'ready', interpret
         <p>{message.text}</p>
         {message.reply?.kind === 'results' && message.reply.matches.length > 0 && <ul className="search-chat-results">
           {message.reply.matches.map(({ listing, price }) => <li key={listing.id}>
-            <Link to={`/listings/${listing.id}`}>{listing.title}</Link>
+            <SearchListingLink listing={listing} />
             <span>{matchSummary(listing)}</span>
             <strong className={price.starting ? 'is-starting' : undefined}>{priceLabel(price)}</strong>
           </li>)}

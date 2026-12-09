@@ -77,11 +77,19 @@ export function sanitizeParsedSearch(raw: unknown): ParsedSearch | null {
 }
 
 /** The context Gemini gets: active filters, the pending question, and whether the last search matched. */
-export function geminiContext({ filters, pendingQuestion, lastSearchHadMatches }: InterpretContext) {
+function geminiContext({ filters, pendingQuestion, lastSearchHadMatches }: InterpretContext) {
   return Object.fromEntries(Object.entries({ filters, pendingQuestion, lastSearchHadMatches }).filter(([, value]) => value !== undefined));
 }
 
-export function createRemoteInterpreter({ origin, fetch: fetchImpl = globalThis.fetch.bind(globalThis), timeoutMs = 8000, fallback = interpretLocally }: {
+/**
+ * How long a message waits for the service, response body included, before local search answers instead.
+ * The service's own deadline for Gemini (6 s by default, RENTAL_SEARCH_DEADLINE_SECONDS) ends first, so it
+ * normally answers (or reports 504) before this; giving up here also closes the connection, which cancels
+ * the service's Gemini call.
+ */
+export const RENTAL_SEARCH_TIMEOUT_MS = 8000;
+
+export function createRemoteInterpreter({ origin, fetch: fetchImpl = globalThis.fetch.bind(globalThis), timeoutMs = RENTAL_SEARCH_TIMEOUT_MS, fallback = interpretLocally }: {
   origin: string; fetch?: typeof fetch; timeoutMs?: number; fallback?: SearchInterpreter;
 }): SearchInterpreter {
   // A 503 means the service has no Gemini key; stop asking it for the rest of the visit.

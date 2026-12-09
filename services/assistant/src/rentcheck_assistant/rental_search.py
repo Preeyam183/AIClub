@@ -3,15 +3,24 @@
 Gemini reads one renter message and returns search fields as structured JSON. It never sees
 listings: the website still matches listings, checks prices and builds listing links, and it
 falls back to its own local rules whenever this endpoint fails.
+
+Timeouts. The website gives up after 8 seconds and searches locally, so the whole Gemini call here has
+an overall deadline shorter than that (6 seconds by default, RENTAL_SEARCH_DEADLINE_SECONDS): past it,
+the request to Gemini is cancelled and the reply is a 504. Inside that deadline, httpx's own timeouts
+bound each step (connecting, sending, waiting for each piece of the answer); on their own they don't
+bound the total, which is what the deadline is for. If the browser disconnects first, the Gemini call
+is cancelled too (see run_unless_disconnected).
 """
+import asyncio
 import json
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 log = logging.getLogger(__name__)
 # Email addresses are replaced before anything is sent to Gemini; nothing else in the request changes.
@@ -19,6 +28,26 @@ EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-
 EMAIL_REDACTED = "[email removed]"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
+# The website's own timeout (src/lib/rentalSearchApi.ts); the deadline must end before it.
+WEBSITE_TIMEOUT_SECONDS = 8.0
+DEFAULT_DEADLINE_SECONDS = 6.0
+# Per step, not in total: at most 2 s to connect, 5 s for each read, write or pooled connection.
+HTTP_TIMEOUT = httpx.Timeout(5.0, connect=2.0)
+
+
+def parse_deadline(value: str | None) -> float:
+    """RENTAL_SEARCH_DEADLINE_SECONDS: 1 to 7 seconds, so it always ends before the website gives up."""
+    if value is None or not value.strip():
+        return DEFAULT_DEADLINE_SECONDS
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = float("nan")
+    if not 1 <= seconds <= WEBSITE_TIMEOUT_SECONDS - 1:
+        raise ValueError(f"RENTAL_SEARCH_DEADLINE_SECONDS must be 1 to {WEBSITE_TIMEOUT_SECONDS - 1:g} seconds, "
+                         f"shorter than the website's {WEBSITE_TIMEOUT_SECONDS:g}-second timeout.")
+    return seconds
+
 
 SYSTEM = """You read one message from a renter using RentCheck's apartment search near Rutgers–New Brunswick, NJ,
 and return only the search fields it states, as JSON matching the schema. RentCheck matches listings itself;
@@ -117,6 +146,13 @@ class RentalSearchRequest(BaseModel):
     message: str = Field(min_length=1, max_length=300)
     context: SearchContext = Field(default_factory=SearchContext)
 
+    @field_validator("message")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("message is blank")
+        return value
+
 
 class GeminiSearch(BaseModel):
     """Gemini's structured answer, validated before anything is passed on."""
@@ -201,10 +237,16 @@ def gemini_request(body: RentalSearchRequest) -> dict[str, Any]:
     }
 
 
-async def interpret_with_gemini(body: RentalSearchRequest, *, client: httpx.AsyncClient, api_key: str, model: str) -> RentalSearchReply:
+async def interpret_with_gemini(body: RentalSearchRequest, *, client: httpx.AsyncClient, api_key: str, model: str,
+                                deadline: float = DEFAULT_DEADLINE_SECONDS) -> RentalSearchReply:
     try:
-        response = await client.post(GEMINI_URL.format(model=model), timeout=15, json=gemini_request(body),
-                                     headers={"x-goog-api-key": api_key, "content-type": "application/json"})
+        # The whole call, including reading the answer, ends by the deadline; leaving the block cancels it.
+        async with asyncio.timeout(deadline):
+            response = await client.post(GEMINI_URL.format(model=model), timeout=HTTP_TIMEOUT, json=gemini_request(body),
+                                         headers={"x-goog-api-key": api_key, "content-type": "application/json"})
+    except (TimeoutError, httpx.TimeoutException) as error:
+        log.warning("Gemini request timed out: %s", type(error).__name__)
+        raise HTTPException(504, "Rental search AI took too long.") from None
     except httpx.HTTPError as error:
         log.warning("Gemini request failed: %s", type(error).__name__)
         raise HTTPException(502, "Rental search AI is unavailable right now.") from None
@@ -222,3 +264,27 @@ async def interpret_with_gemini(body: RentalSearchRequest, *, client: httpx.Asyn
         log.warning("Gemini returned unusable output: %s", type(error).__name__)
         raise HTTPException(502, "Rental search AI returned an unusable answer.") from None
     return RentalSearchReply(search=to_parsed_search(result))
+
+
+async def run_unless_disconnected[T](work: Awaitable[T], receive: Callable[[], Awaitable[dict[str, Any]]]) -> T:
+    """
+    Runs `work`, cancelling it if the browser disconnects first (it timed out or the page closed).
+    Call after the request body has been read: the server's next message is then the disconnect.
+    """
+    task = asyncio.ensure_future(work)
+
+    async def disconnected() -> None:
+        while (await receive())["type"] != "http.disconnect":
+            pass
+
+    watcher = asyncio.ensure_future(disconnected())
+    try:
+        await asyncio.wait({task, watcher}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        watcher.cancel()
+        if not task.done():
+            task.cancel()  # the browser is gone, or this handler was cancelled
+    if task.cancelled():
+        log.info("Rental search request abandoned by the client; Gemini call cancelled")
+        raise HTTPException(499, "Client closed the request.")
+    return task.result()

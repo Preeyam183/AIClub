@@ -2,10 +2,7 @@ import type { Listing, ListingType } from '../types';
 import { bedroomLabel, money } from './listings';
 import { pricePerBed } from './sources';
 
-/**
- * Listing matching for a renter's search, independent of any UI. Criteria are plain JSON, so a
- * search can be saved (for example as an email alert) and re-run later against new listings.
- */
+/** Listing matching for a renter's search, independent of any UI. */
 export type RentBasis = 'total' | 'per_bed';
 
 export interface SearchCriteria {
@@ -140,4 +137,9 @@ export function priceLabel(price: ListingPrice): string {
 /** How the chat names a listing in a sentence: collected listings' titles include the address; posted ones are headlines. */
 export const listingName = (listing: Listing) => listing.source ? listing.title : listing.address;
 
-export const matchSummary = (listing: Listing) => `${bedroomLabel(listing.beds)} · ${listing.address}, ${listing.city}`;
+export function matchSummary(listing: Listing) {
+  const location = listing.source
+    ? listing.address || listing.neighborhood || listing.city
+    : `${listing.address}, ${listing.city}`;
+  return `${bedroomLabel(listing.beds)} · ${location}`;
+}

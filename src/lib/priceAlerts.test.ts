@@ -1,16 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { demoListings } from '../data/demo';
-import { marketListings } from './sources';
-import { ALERT_MARKET_ONLY, ALERT_READY_TO_SAVE, alertThreshold, ALERT_DRAFT_KEY, ALERT_DRAFT_TTL_MS, ALERT_LISTING_GONE, ALERT_NOT_SET, alertDraftReady, recoverAlertAfterSignIn, ALERT_OPTIONS, ROOM_PRICE_OPTIONS, alertAccount, alertCondition, alertTriggers, restoreAlertDraft, resumeAlertAfterSignIn, saveAlertDraft } from './priceAlerts';
-import type { AlertAccount } from './priceAlerts';
+import { marketFixtures } from './rentalSearchFixtures';
+import { ALERT_MARKET_ONLY, ALERT_READY_TO_SAVE, alertThreshold, ALERT_DRAFT_KEY, ALERT_DRAFT_TTL_MS, ALERT_LISTING_GONE, ALERT_NOT_SET, alertDraftReady, recoverAlertAfterSignIn, ALERT_OPTIONS, ROOM_PRICE_OPTIONS, alertAccount, alertCondition, alertTriggers, bindAlertDraft, claimAlertDraft, LEGACY_ALERT_DRAFT_KEY, restoreAlertDraft, resumeAlertAfterSignIn, saveAlertDraft } from './priceAlerts';
+import type { AlertAccount, DraftClaim } from './priceAlerts';
 import { createRemoteInterpreter } from './rentalSearchApi';
 import { replyToRenter } from './searchChat';
+import { listingName } from './rentalSearch';
 import type { ChatReply, ChatState } from './searchChat';
 import type { SearchInterpreter } from './searchInterpreter';
 import type { Listing } from '../types';
 
-const listings: Listing[] = [...demoListings, ...marketListings];
+const listings: Listing[] = [...demoListings, ...marketFixtures];
 const VERIFIED: AlertAccount = { email: 'renter.one@example.edu', emailVerified: true };
+const NOW = Date.parse('2026-12-03T15:00:00Z');
+const OWNER = '11111111-1111-4111-8111-111111111111';
+const MINE: DraftClaim = { ownerId: OWNER, mine: true };
+function memoryStorage() {
+  const items = new Map<string, string>();
+  return { items, getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value), removeItem: (key: string) => void items.delete(key) };
+}
 
 async function converse(account: AlertAccount | null, ...messages: string[]) {
   return converseWith(undefined, account, ...messages);
@@ -220,55 +228,123 @@ describe('total rent asked for on a listing that only publishes a room price', (
 });
 
 describe('coming back from an email sign-in link', () => {
-  const NOW = Date.parse('2026-12-03T15:00:00Z');
-  function memoryStorage() {
-    const items = new Map<string, string>();
-    return { items, getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value), removeItem: (key: string) => void items.delete(key) };
-  }
+  const OTHER = '22222222-2222-4222-8222-222222222222';
   async function signedOutDraft() {
     const storage = memoryStorage();
     const { state } = await converse(null, 'Notify me if 66 Sicard drops below $1,100 per bed');
     expect(saveAlertDraft(storage, state.alert, NOW)).toBe(true);
     return storage;
   }
+  /** The renter asked for the link from the alert's Sign in button, then signed in with that address. */
+  async function claimedDraft() {
+    const storage = await signedOutDraft();
+    expect(await bindAlertDraft(storage, 'renter.one@example.edu', NOW)).toBe('bound');
+    expect(await claimAlertDraft(storage, { id: OWNER, email: 'renter.one@example.edu' }, NOW + 60_000)).toBe('mine');
+    return storage;
+  }
+  const stored = (storage: ReturnType<typeof memoryStorage>) => JSON.parse(storage.items.get(ALERT_DRAFT_KEY)!);
 
   it('keeps only the short-lived draft fields: no email, no message text', async () => {
     const storage = await signedOutDraft();
-    expect(JSON.parse(storage.items.get(ALERT_DRAFT_KEY)!)).toEqual({ listingId: 'nb-och-66-sicard', basis: 'per_bed', below: 1100, expires: NOW + ALERT_DRAFT_TTL_MS });
+    expect(stored(storage)).toEqual({ listingId: 'nb-och-66-sicard', basis: 'per_bed', below: 1100, expires: NOW + ALERT_DRAFT_TTL_MS });
     expect(storage.items.get(ALERT_DRAFT_KEY)).not.toMatch(/@|Notify|Sicard drops/);
   });
 
-  it('restores the consented draft with the verified email, once', async () => {
+  it('ties the draft to the sign-in email as a salted hash, never the address, and then to the account', async () => {
     const storage = await signedOutDraft();
-    const turn = restoreAlertDraft(storage, { listings, account: VERIFIED }, 'ready', NOW + 10 * 60 * 1000);
+    await bindAlertDraft(storage, ' Renter.One@Example.edu ', NOW);
+    const bound = stored(storage);
+    expect(bound).toEqual({ listingId: 'nb-och-66-sicard', basis: 'per_bed', below: 1100, expires: NOW + ALERT_DRAFT_TTL_MS,
+      signIn: { salt: expect.stringMatching(/^[0-9a-f]{32}$/), digest: expect.stringMatching(/^[0-9a-f]{64}$/) } });
+    expect(storage.items.get(ALERT_DRAFT_KEY)).not.toMatch(/renter|example|@/i);
+    // Case and spaces don't matter; the hash goes once the account has claimed it.
+    expect(await claimAlertDraft(storage, { id: OWNER, email: 'renter.one@example.edu' }, NOW)).toBe('mine');
+    expect(stored(storage)).toEqual({ listingId: 'nb-och-66-sicard', basis: 'per_bed', below: 1100, expires: NOW + ALERT_DRAFT_TTL_MS, claimedBy: OWNER });
+    // Each draft gets its own salt.
+    const again = await signedOutDraft();
+    await bindAlertDraft(again, 'renter.one@example.edu', NOW);
+    expect(stored(again).signIn.digest).not.toBe(bound.signIn.digest);
+  });
+
+  it('restores the consented draft for the account that signed in with that email, once', async () => {
+    const storage = await claimedDraft();
+    const turn = restoreAlertDraft(storage, { listings, account: VERIFIED }, 'ready', OWNER, NOW + 10 * 60 * 1000);
     expect(turn?.alert).toBeUndefined();
     expect(previewOf(turn!.reply)).toEqual({ id: 'nb-och-66-sicard', below: 1100, basis: 'per_bed', current: 1200, email: 'renter.one@example.edu' });
     expect(turn!.reply.text).toBe(`Welcome back. Here’s the price-drop alert you started before signing in. ${ALERT_NOT_SET}`);
     expectNotClaimedSet(turn!.reply);
     expect(storage.items.has(ALERT_DRAFT_KEY)).toBe(false);
-    expect(restoreAlertDraft(storage, { listings, account: VERIFIED }, 'ready', NOW + 11 * 60 * 1000)).toBeNull();
+    expect(restoreAlertDraft(storage, { listings, account: VERIFIED }, 'ready', OWNER, NOW + 11 * 60 * 1000)).toBeNull();
+  });
+
+  it('never restores a draft to a different account, and deletes it', async () => {
+    const storage = await signedOutDraft();
+    await bindAlertDraft(storage, 'renter.one@example.edu', NOW);
+    const someoneElse: AlertAccount = { email: 'someone.else@example.edu', emailVerified: true };
+    expect(await claimAlertDraft(storage, { id: OTHER, email: 'someone.else@example.edu' }, NOW)).toBe('discarded');
+    expect(storage.items.size).toBe(0);
+    expect(restoreAlertDraft(storage, { listings, account: someoneElse }, 'ready', OTHER, NOW)).toBeNull();
+    expect(recoverAlertAfterSignIn(undefined, storage, { listings, account: someoneElse }, 'ready', { ownerId: OTHER, mine: false }, NOW)).toBeNull();
+    // Nor to another account once claimed: the account ID has to match.
+    const claimed = await claimedDraft();
+    expect(restoreAlertDraft(claimed, { listings, account: someoneElse }, 'ready', OTHER, NOW)).toBeNull();
+    expect(alertDraftReady(claimed, { listings, account: someoneElse }, 'ready', OTHER, NOW)).toBe(false);
+    expect(await claimAlertDraft(claimed, { id: OTHER, email: 'renter.one@example.edu' }, NOW)).toBe('discarded');
+    expect(claimed.items.size).toBe(0);
+  });
+
+  it('discards a draft nobody asked a sign-in link for, or one asked for a second address', async () => {
+    // Left behind without signing in; someone else signs in later.
+    const abandoned = await signedOutDraft();
+    expect(await claimAlertDraft(abandoned, { id: OTHER, email: 'someone.else@example.edu' }, NOW)).toBe('discarded');
+    expect(abandoned.items.size).toBe(0);
+    // A second sign-in link to a different address from the same alert doesn't move the draft to it.
+    const twice = await signedOutDraft();
+    expect(await bindAlertDraft(twice, 'renter.one@example.edu', NOW)).toBe('bound');
+    expect(await bindAlertDraft(twice, 'renter.one@example.edu', NOW)).toBe('bound');
+    expect(await bindAlertDraft(twice, 'someone.else@example.edu', NOW)).toBe('discarded');
+    expect(twice.items.size).toBe(0);
+  });
+
+  it('discards legacy (v1) drafts, which can’t be tied to anyone', async () => {
+    const storage = memoryStorage();
+    storage.setItem(LEGACY_ALERT_DRAFT_KEY, JSON.stringify({ listingId: 'nb-och-66-sicard', basis: 'per_bed', below: 1100, expires: NOW + 1000 }));
+    expect(await claimAlertDraft(storage, { id: OWNER, email: 'renter.one@example.edu' }, NOW)).toBe('none');
+    expect(restoreAlertDraft(storage, { listings, account: VERIFIED }, 'ready', OWNER, NOW)).toBeNull();
+    expect(storage.items.size).toBe(0);
   });
 
   it('waits for a verified account and keeps the draft until then', async () => {
-    const storage = await signedOutDraft();
-    expect(restoreAlertDraft(storage, { listings, account: null }, 'ready', NOW)).toBeNull();
-    expect(restoreAlertDraft(storage, { listings, account: { email: 'you@example.com', emailVerified: false } }, 'ready', NOW)).toBeNull();
+    const storage = await claimedDraft();
+    expect(restoreAlertDraft(storage, { listings, account: null }, 'ready', OWNER, NOW)).toBeNull();
+    expect(restoreAlertDraft(storage, { listings, account: { email: 'renter.one@example.edu', emailVerified: false } }, 'ready', OWNER, NOW)).toBeNull();
+    expect(recoverAlertAfterSignIn(undefined, storage, { listings, account: VERIFIED }, 'ready', null, NOW)).toBeNull(); // not checked yet
     expect(storage.items.has(ALERT_DRAFT_KEY)).toBe(true);
   });
 
-  it('drops expired or tampered drafts', async () => {
-    const expired = await signedOutDraft();
-    expect(restoreAlertDraft(expired, { listings, account: VERIFIED }, 'ready', NOW + ALERT_DRAFT_TTL_MS + 1)).toBeNull();
-    expect(expired.items.has(ALERT_DRAFT_KEY)).toBe(false);
+  it('keeps the one-hour expiry: binding doesn’t extend it, and expired drafts are dropped', async () => {
+    const storage = await signedOutDraft();
+    await bindAlertDraft(storage, 'renter.one@example.edu', NOW + 50 * 60 * 1000);
+    expect(stored(storage).expires).toBe(NOW + ALERT_DRAFT_TTL_MS);
+    expect(await claimAlertDraft(storage, { id: OWNER, email: 'renter.one@example.edu' }, NOW + ALERT_DRAFT_TTL_MS + 1)).toBe('none');
+    expect(storage.items.has(ALERT_DRAFT_KEY)).toBe(false);
+    const claimed = await claimedDraft();
+    expect(restoreAlertDraft(claimed, { listings, account: VERIFIED }, 'ready', OWNER, NOW + ALERT_DRAFT_TTL_MS + 1)).toBeNull();
+    expect(claimed.items.has(ALERT_DRAFT_KEY)).toBe(false);
+  });
+
+  it('drops tampered drafts', async () => {
     for (const bad of [
       { listingId: 'nb-och-66-sicard', basis: 'per_bed', expires: NOW + 1000, email: 'someone@example.com' },
-      { listingId: 'nb-och-66-sicard', basis: 'weekly', expires: NOW + 1000 },
-      { listingId: 'nb-och-66-sicard', basis: 'total', expires: NOW + 10 * ALERT_DRAFT_TTL_MS },
+      { listingId: 'nb-och-66-sicard', basis: 'weekly', expires: NOW + 1000, claimedBy: OWNER },
+      { listingId: 'nb-och-66-sicard', basis: 'total', expires: NOW + 10 * ALERT_DRAFT_TTL_MS, claimedBy: OWNER },
+      { listingId: 'nb-och-66-sicard', basis: 'total', expires: NOW + 1000, claimedBy: OWNER, signIn: { salt: '0'.repeat(32), digest: '0'.repeat(64) } },
+      { listingId: 'nb-och-66-sicard', basis: 'total', expires: NOW + 1000, signIn: { salt: 'x', digest: 'y' } },
       'not json',
     ]) {
       const storage = memoryStorage();
       storage.setItem(ALERT_DRAFT_KEY, typeof bad === 'string' ? bad : JSON.stringify(bad));
-      expect(restoreAlertDraft(storage, { listings, account: VERIFIED }, 'ready', NOW)).toBeNull();
+      expect(restoreAlertDraft(storage, { listings, account: VERIFIED }, 'ready', OWNER, NOW)).toBeNull();
       expect(storage.items.has(ALERT_DRAFT_KEY)).toBe(false);
     }
   });
@@ -280,22 +356,25 @@ describe('coming back from an email sign-in link', () => {
     expect(saveAlertDraft(storage, state.alert, NOW)).toBe(false);
     expect(storage.items.size).toBe(0);
   });
+
+  it('restores a claimed draft from a claim object, but only when it says the draft is this account’s', async () => {
+    const storage = await claimedDraft();
+    expect(recoverAlertAfterSignIn(undefined, storage, { listings, account: VERIFIED }, 'ready', { ownerId: OWNER, mine: false }, NOW)).toBeNull();
+    expect(recoverAlertAfterSignIn(undefined, storage, { listings, account: VERIFIED }, 'ready', MINE, NOW)).not.toBeNull();
+  });
 });
 
 describe('recovering the draft when sign-in finishes before the listings load', () => {
-  const NOW = Date.parse('2026-12-03T15:00:00Z');
   const LATER = NOW + 5 * 60 * 1000;
   // Posted listings come from the database and reload on sign-in; bundled market listings are always there.
-  const notLoadedYet: Listing[] = [...marketListings];
-  function memoryStorage() {
-    const items = new Map<string, string>();
-    return { items, getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value), removeItem: (key: string) => void items.delete(key) };
-  }
+  const notLoadedYet: Listing[] = [...marketFixtures];
   async function draftForPostedListing() {
     const storage = memoryStorage();
     const { last, state } = await converse(null, 'Notify me if 18 College Avenue drops below $1,100');
     expect(previewOf(last)).toMatchObject({ id: 'college-avenue', below: 1100, basis: 'total', email: null });
     expect(saveAlertDraft(storage, state.alert, NOW)).toBe(true);
+    await bindAlertDraft(storage, 'renter.one@example.edu', NOW);
+    expect(await claimAlertDraft(storage, { id: OWNER, email: 'renter.one@example.edu' }, LATER)).toBe('mine');
     return { storage, alert: state.alert };
   }
 
@@ -303,14 +382,14 @@ describe('recovering the draft when sign-in finishes before the listings load', 
     const { storage } = await draftForPostedListing();
     // Verified account, posted listings still empty and loading.
     const loadingDeps = { listings: notLoadedYet, account: VERIFIED };
-    expect(alertDraftReady(storage, loadingDeps, 'loading', LATER)).toBe(false);
-    expect(recoverAlertAfterSignIn(undefined, storage, loadingDeps, 'loading', LATER)).toBeNull();
+    expect(alertDraftReady(storage, loadingDeps, 'loading', OWNER, LATER)).toBe(false);
+    expect(recoverAlertAfterSignIn(undefined, storage, loadingDeps, 'loading', MINE, LATER)).toBeNull();
     expect(storage.items.has(ALERT_DRAFT_KEY)).toBe(true);
 
     // The listing loads.
     const loadedDeps = { listings, account: VERIFIED };
-    expect(alertDraftReady(storage, loadedDeps, 'ready', LATER)).toBe(true);
-    const turn = recoverAlertAfterSignIn(undefined, storage, loadedDeps, 'ready', LATER);
+    expect(alertDraftReady(storage, loadedDeps, 'ready', OWNER, LATER)).toBe(true);
+    const turn = recoverAlertAfterSignIn(undefined, storage, loadedDeps, 'ready', MINE, LATER);
     expect(previewOf(turn!.reply)).toEqual({ id: 'college-avenue', below: 1100, basis: 'total', current: 1200, email: 'renter.one@example.edu' });
     expect(turn!.reply.text).toBe(`Welcome back. Here’s the price-drop alert you started before signing in. ${ALERT_NOT_SET}`);
     expectNotClaimedSet(turn!.reply);
@@ -319,27 +398,33 @@ describe('recovering the draft when sign-in finishes before the listings load', 
 
   it('keeps the draft when the load fails, so a retry can still restore it', async () => {
     const { storage } = await draftForPostedListing();
-    expect(recoverAlertAfterSignIn(undefined, storage, { listings: notLoadedYet, account: VERIFIED }, 'error', LATER)).toBeNull();
-    expect(alertDraftReady(storage, { listings: notLoadedYet, account: VERIFIED }, 'error', LATER)).toBe(false);
+    expect(recoverAlertAfterSignIn(undefined, storage, { listings: notLoadedYet, account: VERIFIED }, 'error', MINE, LATER)).toBeNull();
+    expect(alertDraftReady(storage, { listings: notLoadedYet, account: VERIFIED }, 'error', OWNER, LATER)).toBe(false);
     expect(storage.items.has(ALERT_DRAFT_KEY)).toBe(true);
-    const retried = recoverAlertAfterSignIn(undefined, storage, { listings, account: VERIFIED }, 'ready', LATER);
+    const retried = recoverAlertAfterSignIn(undefined, storage, { listings, account: VERIFIED }, 'ready', MINE, LATER);
     expect(previewOf(retried!.reply)).toMatchObject({ id: 'college-avenue', email: 'renter.one@example.edu' });
   });
 
   it('explains and clears the draft when a successful load shows the listing is gone', async () => {
     const { storage } = await draftForPostedListing();
     const gone = { listings: notLoadedYet, account: VERIFIED };
-    expect(alertDraftReady(storage, gone, 'ready', LATER)).toBe(true);
-    expect(recoverAlertAfterSignIn(undefined, storage, gone, 'ready', LATER)).toEqual({ reply: { kind: 'help', text: ALERT_LISTING_GONE } });
+    expect(alertDraftReady(storage, gone, 'ready', OWNER, LATER)).toBe(true);
+    expect(recoverAlertAfterSignIn(undefined, storage, gone, 'ready', MINE, LATER)).toEqual({ reply: { kind: 'help', text: ALERT_LISTING_GONE } });
     expect(storage.items.has(ALERT_DRAFT_KEY)).toBe(false);
   });
 
   it('waits the same way when the conversation is still open in this tab', async () => {
     const { storage, alert } = await draftForPostedListing();
-    expect(recoverAlertAfterSignIn(alert, storage, { listings: notLoadedYet, account: VERIFIED }, 'loading', LATER)).toBeNull();
-    const turn = recoverAlertAfterSignIn(alert, storage, { listings, account: VERIFIED }, 'ready', LATER);
+    expect(recoverAlertAfterSignIn(alert, storage, { listings: notLoadedYet, account: VERIFIED }, 'loading', MINE, LATER)).toBeNull();
+    const turn = recoverAlertAfterSignIn(alert, storage, { listings, account: VERIFIED }, 'ready', MINE, LATER);
     expect(previewOf(turn!.reply)).toMatchObject({ id: 'college-avenue', below: 1100, email: 'renter.one@example.edu' });
     expect(storage.items.has(ALERT_DRAFT_KEY)).toBe(false);
+  });
+
+  it('doesn’t finish an alert still open in this tab for an account the check didn’t match', async () => {
+    const { storage, alert } = await draftForPostedListing();
+    expect(recoverAlertAfterSignIn(alert, storage, { listings, account: VERIFIED }, 'ready', { ownerId: OWNER, mine: false }, LATER)).toBeNull();
+    expect(recoverAlertAfterSignIn(alert, storage, { listings, account: VERIFIED }, 'ready', null, LATER)).toBeNull();
   });
 });
 
@@ -347,7 +432,7 @@ describe('which alerts can be saved', () => {
   // A place posted on RentCheck: a database ID and no outside source.
   const posted: Listing = { ...demoListings.find(item => item.id === 'college-avenue')!, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: 'Sunny apartment', address: '42 Maple Street', price: 2000, beds: 3 };
   async function ask(account: AlertAccount | null, message: string) {
-    const turn = await replyToRenter({}, message, { listings: [posted, ...marketListings], account, savingEnabled: true });
+    const turn = await replyToRenter({}, message, { listings: [posted, ...marketFixtures], account, savingEnabled: true });
     return turn;
   }
 
@@ -382,5 +467,84 @@ describe('which alerts can be saved', () => {
     expect(reply.kind === 'alert-preview' && reply.preview.saving).toBe('saveable');
     expect(reply.text).toBe('Here’s a preview of your price-drop alert. Sign in so I know where to email you. It isn’t saved yet.');
     expect(state.alert?.asked).toBe('signIn');
+  });
+});
+
+describe('a misspelled price-drop request after a per-bed search (local rules)', () => {
+  const SEARCH = 'Two bedrooms near College Ave up to $1,200 per bed';
+  async function chat(...messages: string[]) {
+    let state: ChatState = {};
+    const replies: ChatReply[] = [];
+    for (const message of messages) {
+      const turn = await replyToRenter(state, message, { listings, account: VERIFIED, savingEnabled: true });
+      state = turn.state;
+      replies.push(turn.reply);
+    }
+    return { state, replies };
+  }
+
+  it('reads “lmk when prioce hoes below 1000” as an alert at $1,000 per bed, asks which listing, and keeps asking after “email me”', async () => {
+    const first = await chat(SEARCH);
+    const [results] = first.replies;
+    if (results.kind !== 'results') throw new Error(`expected results, got ${results.kind}: ${results.text}`);
+    expect(results.criteria).toEqual({ area: 'College Ave', beds: { min: 2, max: 2 }, budget: { max: 1200, basis: 'per_bed' } });
+    expect(results.total).toBeGreaterThan(1);
+    // An imported listing whose per-bed rent is still at or above $1,000, so an alert below $1,000 makes sense.
+    const index = results.matches.findIndex(match => match.listing.source && (match.price.perBed ?? 0) >= 1000);
+    expect(index).toBeGreaterThanOrEqual(0);
+
+    const { replies, state } = await chat(SEARCH, 'lmk when prioce hoes below 1000', 'email me');
+    const [, ask, askAgain] = replies;
+    if (ask.kind !== 'question') throw new Error(`expected a question, got ${ask.kind}: ${ask.text}`);
+    expect(ask.text).toBe('Which listing should I watch?');
+    expect(ask.options).toHaveLength(Math.min(results.matches.length, 5));
+    expect(askAgain).toEqual(ask);
+    expect(state.alert).toMatchObject({ asked: 'listing', draft: { consented: true, below: 1000, basis: 'per_bed' } });
+
+    const chosen = await chat(SEARCH, 'lmk when prioce hoes below 1000', 'email me', ask.options[index]);
+    const preview = chosen.replies[3];
+    expect(previewOf(preview)).toMatchObject({ id: results.matches[index].listing.id, below: 1000, basis: 'per_bed' });
+    expect(preview.kind === 'alert-preview' && preview.preview.saving).toBe('market');
+    expect(preview.text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_MARKET_ONLY}`);
+    // The whole conversation, word for word.
+    const said = chosen.replies.map(reply => reply.kind === 'question' ? { text: reply.text, options: reply.options }
+      : reply.kind === 'results' ? { text: reply.text, listings: reply.matches.map(match => listingName(match.listing)) } : { text: reply.text });
+    const options = ['2-bedroom at 130 Easton · $2,000', '2-bedroom at 205 Easton Ave · $2,100', '2-bedroom at 10 Landing Lane · $2,270', '2-bedroom at 66 Sicard St · $2,400'];
+    expect(said).toEqual([
+      { text: '4 listings match 2 bedrooms near College Ave, up to $1,200 per bed. “Starting at” prices are the low end of a range, so confirm the exact unit price with the landlord.',
+        listings: ['2-bedroom at 130 Easton', '2-bedroom at 205 Easton Ave', '2-bedroom at 10 Landing Lane', '2-bedroom at 66 Sicard St'] },
+      { text: 'Which listing should I watch?', options },
+      { text: 'Which listing should I watch?', options },
+      { text: `Here’s a preview of your price-drop alert. ${ALERT_MARKET_ONLY}` },
+    ]);
+    expect(listingName(results.matches[index].listing)).toBe('2-bedroom at 130 Easton');
+    expect(previewOf(preview)).toMatchObject({ below: 1000, current: 1000, basis: 'per_bed' });
+  });
+
+  it('asks “total or per bed?” when the alert names both, instead of reusing the search’s per-bed basis', async () => {
+    const options = ['2-bedroom at 130 Easton · $2,000', '2-bedroom at 205 Easton Ave · $2,100', '2-bedroom at 10 Landing Lane · $2,270', '2-bedroom at 66 Sicard St · $2,400'];
+    for (const request of ['lmk when prioce hoes below 1000 total or per bed', 'let me know when the total or per-bed price drops below $1,000']) {
+      const { replies, state } = await chat(SEARCH, request, options[0]);
+      expect(replies[1]).toMatchObject({ kind: 'question', text: 'Which listing should I watch?', options });
+      expect(replies[2]).toMatchObject({ kind: 'question', text: 'Is $1,000 the total rent or rent per bed for 2-bedroom at 130 Easton?', options: ['Total rent', 'Rent per bed'] });
+      expect(state.alert).toMatchObject({ asked: 'basis', draft: { consented: true, below: 1000 } });
+      expect(state.alert?.draft.basis).toBeUndefined();
+    }
+
+    const perBed = await chat(SEARCH, 'lmk when prioce hoes below 1000 total or per bed', options[0], 'Rent per bed');
+    expect(previewOf(perBed.replies[3])).toMatchObject({ below: 1000, current: 1000, basis: 'per_bed' });
+    expect(perBed.replies[3].text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_MARKET_ONLY}`);
+
+    const total = await chat(SEARCH, 'lmk when prioce hoes below 1000 total or per bed', options[0], 'Total rent');
+    expect(previewOf(total.replies[3])).toMatchObject({ below: 1000, current: 2000, basis: 'total' });
+    expect(total.replies[3].text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_MARKET_ONLY}`);
+  });
+
+  it('keeps ordinary budget follow-ups as searches', async () => {
+    for (const followUp of ['under 1000', 'what about below $1,000', 'lmk if there are places under 1000']) {
+      const { replies, state } = await chat(SEARCH, followUp);
+      expect(replies[1]).toMatchObject({ kind: 'results', criteria: { area: 'College Ave', beds: { min: 2, max: 2 }, budget: { max: 1000, basis: 'per_bed' } } });
+      expect(state.alert).toBeUndefined();
+    }
   });
 });

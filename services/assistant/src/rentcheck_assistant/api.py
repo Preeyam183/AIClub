@@ -22,11 +22,12 @@ from typing import Any
 
 import httpx
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from . import rental_search
+from .rate_limit import RentalSearchGuard, RentalSearchLimits
 from .rental_search import RentalSearchReply, RentalSearchRequest
 
 log = logging.getLogger(__name__)
@@ -150,10 +151,16 @@ async def ask_claude(body: Question, *, client: httpx.AsyncClient, api_key: str,
 
 
 def create_app(*, api_key: str | None, model: str, origins: list[str], transport: httpx.AsyncBaseTransport | None = None,
-               gemini_api_key: str | None = None, gemini_model: str = rental_search.DEFAULT_MODEL) -> FastAPI:
+               gemini_api_key: str | None = None, gemini_model: str = rental_search.DEFAULT_MODEL,
+               rental_search_limits: RentalSearchLimits | None = None,
+               rental_search_deadline: float = rental_search.DEFAULT_DEADLINE_SECONDS) -> FastAPI:
     """`api_key` is the Anthropic key for /assistant; `gemini_api_key` enables /rental-search. Either may be missing."""
     app = FastAPI(title="RentCheck assistant")
-    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["POST"], allow_headers=["Content-Type"])
+    # Rental search only: rate limits and a size cap, checked before the body is read. Added before
+    # CORS so CORS wraps it, and refusals still carry CORS headers the browser can read.
+    app.add_middleware(RentalSearchGuard, limits=rental_search_limits or RentalSearchLimits())
+    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["POST"], allow_headers=["Content-Type"],
+                       expose_headers=["Retry-After"])
     client = httpx.AsyncClient(transport=transport)
 
     @app.post("/api/v1/assistant", response_model=Reply)
@@ -163,10 +170,12 @@ def create_app(*, api_key: str | None, model: str, origins: list[str], transport
         return await ask_claude(body, client=client, api_key=api_key, model=model)
 
     @app.post("/api/v1/rental-search", response_model=RentalSearchReply)
-    async def rental_search_endpoint(body: RentalSearchRequest) -> RentalSearchReply:
+    async def rental_search_endpoint(body: RentalSearchRequest, request: Request) -> RentalSearchReply:
         if not gemini_api_key:
             raise HTTPException(503, "Rental search AI isn't configured.")
-        return await rental_search.interpret_with_gemini(body, client=client, api_key=gemini_api_key, model=gemini_model)
+        work = rental_search.interpret_with_gemini(body, client=client, api_key=gemini_api_key, model=gemini_model,
+                                                   deadline=rental_search_deadline)
+        return await rental_search.run_unless_disconnected(work, request.receive)
 
     @app.get("/healthz")
     async def health() -> dict[str, str]:
@@ -186,12 +195,20 @@ def app_from_env(env: Mapping[str, str]) -> FastAPI:
     if not api_key and not gemini_api_key:
         raise SystemExit("Set GEMINI_API_KEY (rental search) and/or ANTHROPIC_API_KEY (listing questions) before starting the assistant service.")
     origins = [o.strip() for o in env.get("ASSISTANT_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()]
+    try:
+        limits = RentalSearchLimits.from_env(env)
+        deadline = rental_search.parse_deadline(env.get("RENTAL_SEARCH_DEADLINE_SECONDS"))
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     return create_app(api_key=api_key, model=env.get("ASSISTANT_MODEL", "claude-sonnet-5-5"), origins=origins,
-                      gemini_api_key=gemini_api_key, gemini_model=env.get("RENTAL_SEARCH_MODEL", rental_search.DEFAULT_MODEL))
+                      gemini_api_key=gemini_api_key, gemini_model=env.get("RENTAL_SEARCH_MODEL", rental_search.DEFAULT_MODEL),
+                      rental_search_limits=limits, rental_search_deadline=deadline)
 
 
 def main() -> None:
-    uvicorn.run(app_from_env(os.environ), host="0.0.0.0", port=int(os.environ.get("PORT", "8090")))
+    # proxy_headers=False: uvicorn would otherwise take the client address from X-Forwarded-For whenever
+    # the connection comes from this machine. Rental search decides that itself (RENTAL_SEARCH_TRUSTED_PROXIES).
+    uvicorn.run(app_from_env(os.environ), host="0.0.0.0", port=int(os.environ.get("PORT", "8090")), proxy_headers=False)
 
 
 if __name__ == "__main__":

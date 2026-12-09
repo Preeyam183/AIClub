@@ -8,7 +8,7 @@ import type { RentBasis } from './rentalSearch';
  * Row-level security limits every read, save and delete to the signed-in renter's own alerts.
  * Nothing here sends email.
  */
-export const ALERTS_TABLE = 'rentcheck_price_alerts';
+const ALERTS_TABLE = 'rentcheck_price_alerts';
 const COLUMNS = 'id,listing_id,basis,threshold,created_at';
 
 export interface SavedAlert { id: string; listing_id: string; basis: RentBasis; threshold: number; created_at: string }

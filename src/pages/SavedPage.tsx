@@ -10,7 +10,6 @@ import { isDemo } from '../lib/supabase';
 import type { Listing } from '../types';
 import { ListingCard } from '../components/ListingCard';
 import { EmptyState } from '../components/Layout';
-import { marketListings } from '../lib/sources';
 
 /** The renter's saved price-drop alerts, each with a way to turn it off. */
 export function SavedAlertsList({ alerts, status, listings, onRetry, onTurnOff }: {
@@ -51,8 +50,8 @@ export function SavedPage() {
   async function turnOff(id: string) {
     try { await turnOffAlert(id); notify('Alert turned off.'); } catch (error) { notify(errorText(error), true); }
   }
-  const places = [...listings, ...marketListings].filter(item => saved.includes(item.id) && item.status === 'published');
-  return <div className="page-width interior-page"><p className="eyebrow"><Heart size={14} /> YOUR SHORTLIST</p><h1>Keep the good ones close.</h1><p className="page-description">A few favorites for your next chapter.</p>
+  const places = listings.filter(item => saved.includes(item.id) && item.status === 'published');
+  return <div className="page-width interior-page"><p className="eyebrow"><Heart size={14} /> YOUR SHORTLIST</p><h1>Saved listings</h1><p className="page-description">A few favorites for your next chapter.</p>
     {!user ? <EmptyState title="Make room for your favorites." description="Sign in to save the places you love and come back to them later." action="Sign in" onClick={() => setAuthOpen(true)} /> : loadError ? <EmptyState title="We couldn’t load your saved places." description={loadError} action="Try again" onClick={() => void refresh()} /> : loading ? <p className="loading-text">Loading saved places…</p> : places.length ? <><p className="results-count">{places.length} saved {places.length === 1 ? 'place' : 'places'}</p><div className="listing-grid">{places.map(listing => <ListingCard key={listing.id} listing={listing} />)}</div></> : <EmptyState title="Your next home could be a heart away." description="Tap the heart on a listing to keep it here. Only available places appear in your shortlist." action="Explore places" />}
     {user && !isDemo && <SavedAlertsList alerts={alerts} status={alertsStatus} listings={listings} onRetry={() => void loadAlerts()} onTurnOff={turnOff} />}
   </div>;

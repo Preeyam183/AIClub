@@ -5,13 +5,15 @@ import { AppProvider } from '../context/AppContext';
 import { Layout } from '../components/Layout';
 import { AuthModal } from '../components/AuthModal';
 import { BrowsePage } from './BrowsePage';
+import { PriceCheckPage } from './PriceCheckPage';
 import { ListingPage } from './ListingPage';
 import { ListingFormPage } from './ListingFormPage';
 import { MyListingsPage } from './MyListingsPage';
 import { SavedAlertsList, SavedPage } from './SavedPage';
 import { DEMO_USER_ID, demoListings } from '../data/demo';
 import { AlertPreviewCard, EXAMPLES, GREETING, RentalSearchChat } from '../components/RentalSearchChat';
-import { marketListings } from '../lib/sources';
+import { marketFixtures } from '../lib/rentalSearchFixtures';
+import { ChatSession } from '../lib/chatSession';
 import { listingPrice } from '../lib/rentalSearch';
 
 // Keep page tests deterministic and offline even after a developer adds real
@@ -25,16 +27,27 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function render(path: string) {
-  return renderToString(<MemoryRouter initialEntries={[path]}><AppProvider><Routes><Route element={<Layout />}><Route index element={<BrowsePage />} /><Route path="listings/new" element={<ListingFormPage />} /><Route path="listings/:id" element={<ListingPage />} /><Route path="listings/:id/edit" element={<ListingFormPage />} /><Route path="my-listings" element={<MyListingsPage />} /><Route path="saved" element={<SavedPage />} /></Route></Routes></AppProvider></MemoryRouter>);
+  return renderToString(<MemoryRouter initialEntries={[path]}><AppProvider><Routes><Route element={<Layout />}><Route index element={<BrowsePage />} /><Route path="check" element={<PriceCheckPage />} /><Route path="listings/new" element={<ListingFormPage />} /><Route path="listings/:id" element={<ListingPage />} /><Route path="listings/:id/edit" element={<ListingFormPage />} /><Route path="my-listings" element={<MyListingsPage />} /><Route path="saved" element={<SavedPage />} /></Route></Routes></AppProvider></MemoryRouter>);
 }
 function signIn() { localStorage.setItem('rentcheck-user-v1', JSON.stringify({ id: DEMO_USER_ID, email: 'you@example.com' })); }
 
 describe('page rendering', () => {
-  it('renders the marketplace with all six sample listings', () => {
+  it('renders the unified catalog with both listing sources', () => {
     const html = render('/');
     for (const item of demoListings) expect(html).toContain(item.title);
-    expect(html).toContain('Sample places');
-    expect(html).toContain('Search city, neighborhood, or address');
+    expect(html).toContain('Demo data');
+    expect(html).toContain('Search location');
+    expect(html).toContain('View source');
+    expect(html).toContain('Check a price');
+    expect(render('/?source=imported')).not.toContain(demoListings[0].title);
+    expect(render('/?source=landlord')).not.toContain('View source');
+  });
+  it('prefills known listing values in the price checker', () => {
+    const html = render('/check?price=1800&basis=per_unit&beds=2&area=College%20Ave');
+    expect(html).toContain('Check a price.');
+    expect(html).toContain('value="1800"');
+    expect(html).toContain('value="per_unit" selected=""');
+    expect(html).toContain('value="2" selected=""');
   });
   it('starts the Ask RentCheck bubble closed and silent on Browse', () => {
     const html = render('/');
@@ -48,12 +61,12 @@ describe('page rendering', () => {
     expect(render('/')).toMatch(/<div class="ask-rentcheck">/);
   });
   it('shows a price-drop alert preview that is clearly not set', () => {
-    const listing = marketListings.find(item => item.id === 'nb-och-66-sicard')!;
+    const listing = marketFixtures.find(item => item.id === 'nb-och-66-sicard')!;
     const preview = { listing, price: listingPrice(listing), basis: 'per_bed' as const, below: 1100, current: 1200, saving: 'off' as const };
     const card = (email: string | null, onSignIn?: () => void) => renderToString(<MemoryRouter><AlertPreviewCard preview={{ ...preview, email }} onSignIn={onSignIn} /></MemoryRouter>);
     const signedIn = card('renter.one@example.edu');
     expect(signedIn).toContain('Price-drop alert · Preview');
-    expect(signedIn).toContain('href="/listings/nb-och-66-sicard"');
+    expect(signedIn).toContain(`href="${listing.source?.url}"`);
     expect(signedIn).toContain('Starting at $2,400/month · $1,200 per bed');
     expect(signedIn).toContain('the listed rent drops below $1,100 per bed');
     expect(signedIn).toContain('renter.one@example.edu');
@@ -95,7 +108,7 @@ describe('page rendering', () => {
       expect(html).not.toContain('Save alert');
     });
     it('keeps bundled market listings as previews with no save button', () => {
-      const market = marketListings.find(item => item.id === 'nb-och-66-sicard')!;
+      const market = marketFixtures.find(item => item.id === 'nb-och-66-sicard')!;
       const html = card({ preview: { ...preview, listing: market, price: listingPrice(market), saving: 'market' } });
       expect(html).toContain('Not set: alerts for listings from other sites stay in preview until their prices refresh from the source.');
       expect(html).not.toContain('Save alert');
@@ -115,10 +128,9 @@ describe('page rendering', () => {
     });
   });
   it('opens the chat with the greeting, runnable examples and a labelled close button', () => {
-    const html = renderToString(<MemoryRouter><RentalSearchChat listings={demoListings} headingId="chat-heading" onClose={() => undefined} /></MemoryRouter>);
+    const html = renderToString(<MemoryRouter><RentalSearchChat session={new ChatSession({ listings: demoListings, accountId: null, account: null })} listings={demoListings} headingId="chat-heading" onClose={() => undefined} /></MemoryRouter>);
     expect(html).toContain('<h2 id="chat-heading">Ask RentCheck</h2>');
     expect(html).toContain(GREETING);
-    expect(GREETING).toBe('Hi! What kind of place are you looking for?');
     for (const example of EXAMPLES) expect(html).toContain(`>${example}</button>`);
     expect(html).toContain('aria-label="Close Ask RentCheck"');
   });

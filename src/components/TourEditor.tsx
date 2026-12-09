@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorText } from '../context/AppContext';
 import {
-  allocateTourUpload, changeTourJob, confirmStoredUpload, getOwnerTour, previewTour, publishTour, tourFailureMessage,
+  allocateTourUpload, changeTourJob, confirmStoredUpload, getOwnerTour, previewTour, publishTour, tourFailureMessage, tourUploadsEnabled,
   unpublishTour, videoInfo,
 } from '../lib/tours';
 import type { TourAsset, TourJob, TourState } from '../lib/tours';
@@ -193,7 +193,9 @@ export default function TourEditor({
       <p className="tour-feedback" role="alert">{statusError}</p>
       <button type="button" className="button secondary" disabled={busy} onClick={() => setRefresh(value => value + 1)}>Refresh tour status</button>
     </div>}
-    {state && !processing && <form className="tour-upload" onSubmit={chooseVideo}>
+    {!tourUploadsEnabled && !processing && <p className="tour-help">Walkthrough processing is currently unavailable.</p>}
+    {!tourUploadsEnabled && awaitingUpload && <button type="button" className="button secondary" disabled={busy} onClick={cancelUpload}>Cancel upload</button>}
+    {tourUploadsEnabled && state && !processing && <form className="tour-upload" onSubmit={chooseVideo}>
       <label className="field">Walkthrough video
         <input ref={fileInput} type="file" accept=".mp4,.mov,video/mp4,video/quicktime" disabled={busy}
           onChange={event => setFile(event.target.files?.[0] ?? null)} />

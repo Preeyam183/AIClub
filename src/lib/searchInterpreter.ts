@@ -45,7 +45,7 @@ export interface InterpretContext {
   knownAreas: string[];
   /** The active search: the last one that ran, or the one waiting on a budget question. */
   filters?: SearchCriteria;
-  /** The budget question RentCheck is waiting on, if any. */
+  /** The question RentCheck is waiting on, if any. */
   pendingQuestion?: { kind: PendingQuestionKind; text: string; maxRent?: number };
   /** Whether the last search found any listings. */
   lastSearchHadMatches?: boolean;
@@ -79,9 +79,13 @@ const ANSWERS: [RegExp, NonNullable<ParsedSearch['answer']>][] = [
   [/^(?:yes|yeah|yep|yup|sure|ok|okay|please|yes please|please do|do it|sounds good|go ahead|(?:yes,? )?email me)$/, 'yes'],
 ];
 // Price-drop alerts. A request needs a notify phrase plus a drop; interest is a conditional drop on its own.
-const NOTIFY = /\b(?:notify|alert|email|e-mail|text|ping)\s+me\b|\blet\s+me\s+know\b|\bprice[- ](?:drop\s+)?alerts?\b|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert\b|\bwatch\s+(?:the\s+)?(?:price|rent)\b/;
+const NOTIFY = /\b(?:notify|alert|email|e-mail|text|ping)\s+me\b|\blet\s+me\s+know\b|\blmk\b|\bprice[- ](?:drop\s+)?alerts?\b|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert\b|\bwatch\s+(?:the\s+)?(?:price|rent)\b/;
 const DROP = /\b(?:drops?|dropped|falls?|goes\s+down|comes\s+down|gets\s+cheaper|is\s+reduced|lowers?|decreases?|reduces?)\b/;
 const GOES_BELOW = /\b(?:goes|gets|falls|is)\s+(?:below|under)\b/;
+// "lmk when prioce hoes below 1000": a notify phrase, a condition and a price, even with the verb misspelled.
+const BELOW_AMOUNT = /\b(?:below|under|less\s+than|lower\s+than|cheaper\s+than)\s*\$?\s?\d/;
+// ...unless it names something to find ("lmk if there are places under 1000"): that's a search.
+const SEARCH_NOUNS = /\b(?:any(?:thing|one|where)?|something|places?|apartments?|apts?|listings?|rooms?|studios?|bedrooms?|beds?|br|units?|homes?|houses?|flats?)\b/;
 const CONDITIONAL = /\b(?:if|when|once)\b/;
 const WERE_CHEAPER = /\b(?:were|was)\s+(?:cheaper|lower)\b/;
 const ALERT_REFERENCES = [
@@ -96,7 +100,9 @@ function alertListing(text: string): string | undefined {
   for (const pattern of ALERT_REFERENCES) {
     const match = text.match(pattern);
     if (!match) continue;
-    const reference = match[1].replace(/^(?:the\s+)?(?:total\s+)?(?:rent|price)(?:\s+(?:per|a)\s+(?:bed|bedroom|room))?\s+(?:at|for|of|on)\s+/, '').replace(/[,.!?'"]+$/, '').trim();
+    const reference = match[1].replace(/^(?:the\s+)?(?:total\s+)?(?:rent|price)(?:\s+(?:per|a)\s+(?:bed|bedroom|room))?\s+(?:at|for|of|on)\s+/, '').replace(/[,.!?'"]+$/, '').trim()
+      // "the total or per-bed price" is a price, not a listing name.
+      .replace(/\b(?:total|monthly|per[- ]bed)\s+(?:(?:or|and|\/)\s+)?(?:(?:total|monthly|per[- ]bed)\s+)?(?=(?:rent|price)$)/, '');
     return reference && !THIS_LISTING.test(reference) && reference.length <= 60 ? reference : undefined;
   }
   return undefined;
@@ -114,10 +120,15 @@ const RESET = /^\s*(?:start\s+over|reset|clear|new\s+search|never\s*mind)\b/;
 
 const CHEAPEST = /\b(?:lowest|cheapest|least\s+expensive)\b/;
 
+/** The first known area named in `text`, in the listing data's spelling. */
+function knownAreaIn(text: string, knownAreas: string[]): string | undefined {
+  const padded = ` ${normalizePlace(text)} `;
+  return knownAreas.find(area => area.split('/').map(normalizePlace).some(key => key && padded.includes(` ${key} `)));
+}
+
 /** Maps a place name (e.g. from Gemini) onto the listing data's spelling; drops ones that cover every listing. */
 export function canonicalArea(area: string, knownAreas: string[]): string | undefined {
-  const padded = ` ${normalizePlace(area)} `;
-  const known = knownAreas.find(name => name.split('/').map(normalizePlace).some(key => key && padded.includes(` ${key} `)));
+  const known = knownAreaIn(area, knownAreas);
   if (known) return known;
   const place = area.trim().toLowerCase().replace(/\s+campus$/, '');
   return place && !NOT_PLACES.has(place) ? area.trim().slice(0, 80) : undefined;
@@ -154,8 +165,7 @@ function takeBeds(text: string): { beds?: SearchCriteria['beds']; rest: string }
 }
 
 function findArea(text: string, knownAreas: string[], aboutHousing: boolean): string | undefined {
-  const padded = ` ${normalizePlace(text)} `;
-  const known = knownAreas.find(area => area.split('/').map(normalizePlace).some(key => key && padded.includes(` ${key} `)));
+  const known = knownAreaIn(text, knownAreas);
   if (known) return known;
   const match = aboutHousing ? text.match(PLACE) : null;
   if (!match) return undefined;
@@ -199,16 +209,22 @@ export const interpretLocally: SearchInterpreter = (message, context) => {
   const answer = shortAnswer(text);
   if (answer) return { answer };
   const notify = NOTIFY.test(text);
-  const request = notify && (DROP.test(text) || GOES_BELOW.test(text) || /\bprice[- ](?:drop\s+)?alert|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert/.test(text));
+  const conditionalPrice = CONDITIONAL.test(text) && BELOW_AMOUNT.test(text) && !SEARCH_NOUNS.test(text.replace(new RegExp(PER_BED.source, 'g'), ' '));
+  const request = notify && (DROP.test(text) || GOES_BELOW.test(text) || conditionalPrice || /\bprice[- ](?:drop\s+)?alert|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert/.test(text));
   const interest = !notify && CONDITIONAL.test(text) && (DROP.test(text) || WERE_CHEAPER.test(text));
   if (request || interest) {
     const perBedAlert = PER_BED.test(text);
     const totalAlert = TOTAL.test(text);
+    const below = takeBudget(text).amount;
     const alert: AlertRequest = {
       kind: request ? 'request' : 'interest',
       listing: alertListing(text),
-      below: takeBudget(text).amount,
-      basis: perBedAlert !== totalAlert ? (perBedAlert ? 'per_bed' : 'total') : undefined,
+      below,
+      // A price without a basis keeps the active search's basis: after "$1,200 per bed", "below 1000" is per bed.
+      // Saying both "total" and "per bed" leaves it open, so the alert asks which one.
+      basis: perBedAlert && totalAlert ? undefined
+        : perBedAlert ? 'per_bed' : totalAlert ? 'total'
+          : below !== undefined ? context.filters?.budget?.basis : undefined,
     };
     return { alert: Object.fromEntries(Object.entries(alert).filter(([, value]) => value !== undefined)) as AlertRequest };
   }

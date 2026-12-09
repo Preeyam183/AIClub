@@ -80,7 +80,7 @@ const REFERENCE_NOISE = new Set(['the', 'a', 'an', 'one', 'at', 'on', 'for', 'pl
 const streetAddress = (address: string) => normalizePlace(address.replace(/\s+(?:unit|apt|suite|#).*$/i, ''));
 
 /** Published listings whose address or title matches what the renter said, e.g. "66 Sicard". */
-export function findListingsByReference(listings: Listing[], reference: string): Listing[] {
+function findListingsByReference(listings: Listing[], reference: string): Listing[] {
   const key = normalizePlace(reference).split(' ').filter(Boolean);
   const meaningful = key.filter(word => !REFERENCE_NOISE.has(word));
   if (!meaningful.length || meaningful.join('').length < 3) return [];
@@ -245,57 +245,154 @@ export const ALERT_QUESTION_KINDS = {
 /**
  * Returning from an email sign-in link. The link opens RentCheck again (often in a new tab), so a
  * consented alert waiting only for the renter's email is kept in this browser's localStorage for a
- * short time: the listing id, threshold and basis, nothing else. No message text, no email address.
+ * short time: the listing id, threshold and basis. No message text and no email address.
+ *
+ * The draft belongs to whoever asked for it, not to whoever signs in next on this browser:
+ * 1. When a sign-in link is requested from the alert's own Sign in button, the draft is tied to that
+ *    email as a salted SHA-256 hash (`bindAlertDraft`); the address itself is never stored.
+ * 2. After a verified sign-in, the account's email is hashed the same way (`claimAlertDraft`). A match
+ *    marks the draft as claimed by that account's ID and drops the hash; anything else (another email,
+ *    or a draft never tied to a sign-in, such as an old v1 draft) deletes it.
+ * 3. Only a draft claimed by the account signed in now is restored, and it comes back as a preview:
+ *    saving it still takes the renter's own click.
  */
-export const ALERT_DRAFT_KEY = 'rentcheck.alertDraft.v1';
+export const ALERT_DRAFT_KEY = 'rentcheck.alertDraft.v2';
+/** Drafts from before sign-in binding; they can't be tied to anyone, so they're discarded. */
+export const LEGACY_ALERT_DRAFT_KEY = 'rentcheck.alertDraft.v1';
 /** Supabase email links expire after an hour by default; a draft is no use after that. */
 export const ALERT_DRAFT_TTL_MS = 60 * 60 * 1000;
-export interface StoredAlertDraft { listingId: string; basis: RentBasis; below?: number; expires: number }
+/** Shown in the conversation when an alert waiting for sign-in can't be finished for the account that signed in. */
+export const ALERT_DRAFT_DISCARDED = 'I couldn’t finish the price-drop alert that was waiting for sign-in. Ask again and I’ll set one up for this account.';
+export interface StoredAlertDraft {
+  listingId: string; basis: RentBasis; below?: number; expires: number;
+  /** The email the sign-in link was sent to, as a salted hash. */
+  signIn?: { salt: string; digest: string };
+  /** The account that signed in with that email. */
+  claimedBy?: string;
+}
+/** Whether the draft waiting in this browser belongs to the account signed in now (null: not checked yet). */
+export interface DraftClaim { ownerId: string; mine: boolean }
 type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export function browserStorage(): DraftStorage | null {
   try { return typeof window !== 'undefined' ? window.localStorage : null; } catch { return null; }
 }
 
+function writeDraft(storage: DraftStorage | null, draft: StoredAlertDraft): boolean {
+  if (!storage) return false;
+  try { storage.setItem(ALERT_DRAFT_KEY, JSON.stringify(draft)); return true; } catch { return false; }
+}
+
 /** Keeps a consented draft that is waiting for sign-in; returns false when there's nothing to keep. */
 export function saveAlertDraft(storage: DraftStorage | null, alert: AlertState | undefined, now = Date.now()): boolean {
   const { draft } = alert ?? {};
   if (!storage || alert?.asked !== 'signIn' || !draft?.consented || !draft.listingId || !draft.basis) return false;
-  const stored: StoredAlertDraft = { listingId: draft.listingId, basis: draft.basis, expires: now + ALERT_DRAFT_TTL_MS };
+  // The same draft saved again (another message while it waits) keeps its expiry and sign-in binding.
+  const kept = peekAlertDraft(storage, now);
+  const same = kept && !kept.claimedBy && kept.listingId === draft.listingId && kept.basis === draft.basis && kept.below === draft.below;
+  const stored: StoredAlertDraft = { listingId: draft.listingId, basis: draft.basis, expires: same ? kept.expires : now + ALERT_DRAFT_TTL_MS };
   if (draft.below !== undefined) stored.below = draft.below;
-  try { storage.setItem(ALERT_DRAFT_KEY, JSON.stringify(stored)); return true; } catch { return false; }
+  if (same && kept.signIn) stored.signIn = kept.signIn;
+  return writeDraft(storage, stored);
 }
 
 export function clearAlertDraft(storage: DraftStorage | null) {
-  try { storage?.removeItem(ALERT_DRAFT_KEY); } catch { /* storage unavailable */ }
+  try { storage?.removeItem(ALERT_DRAFT_KEY); storage?.removeItem(LEGACY_ALERT_DRAFT_KEY); } catch { /* storage unavailable */ }
 }
 
-/** Reads the stored draft if it is valid and unexpired. Expired or malformed drafts are removed. */
-export function peekAlertDraft(storage: DraftStorage | null, now = Date.now()): StoredAlertDraft | null {
+const SALT = /^[0-9a-f]{32}$/;
+const DIGEST = /^[0-9a-f]{64}$/;
+const ACCOUNT_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/** Reads the stored draft if it is valid and unexpired. Expired, malformed and legacy drafts are removed. */
+function peekAlertDraft(storage: DraftStorage | null, now = Date.now()): StoredAlertDraft | null {
   let raw: string | null = null;
-  try { raw = storage?.getItem(ALERT_DRAFT_KEY) ?? null; } catch { return null; }
+  try {
+    if (storage?.getItem(LEGACY_ALERT_DRAFT_KEY) != null) storage.removeItem(LEGACY_ALERT_DRAFT_KEY);
+    raw = storage?.getItem(ALERT_DRAFT_KEY) ?? null;
+  } catch { return null; }
   if (!raw) return null;
   let value: Partial<Record<keyof StoredAlertDraft, unknown>> | null = null;
   try { value = JSON.parse(raw); } catch { /* malformed */ }
-  const { listingId, basis, below, expires } = value ?? {};
+  const { listingId, basis, below, expires, signIn, claimedBy } = value ?? {};
+  const binding = signIn as { salt?: unknown; digest?: unknown } | undefined;
   const valid = typeof value === 'object' && value !== null && !Array.isArray(value)
-    && Object.keys(value).every(key => ['listingId', 'basis', 'below', 'expires'].includes(key))
+    && Object.keys(value).every(key => ['listingId', 'basis', 'below', 'expires', 'signIn', 'claimedBy'].includes(key))
     && typeof listingId === 'string' && (basis === 'total' || basis === 'per_bed')
     && (below === undefined || (typeof below === 'number' && below >= 100 && below <= 100000))
-    && typeof expires === 'number' && expires > now && expires <= now + ALERT_DRAFT_TTL_MS;
+    && typeof expires === 'number' && expires > now && expires <= now + ALERT_DRAFT_TTL_MS
+    && (signIn === undefined || (typeof binding === 'object' && binding !== null && Object.keys(binding).length === 2
+      && typeof binding.salt === 'string' && SALT.test(binding.salt) && typeof binding.digest === 'string' && DIGEST.test(binding.digest)))
+    && (claimedBy === undefined || (typeof claimedBy === 'string' && ACCOUNT_ID.test(claimedBy) && signIn === undefined));
   if (!valid) { clearAlertDraft(storage); return null; }
-  return { listingId, basis, expires, ...(below !== undefined ? { below: below as number } : {}) };
+  return {
+    listingId, basis, expires, ...(below !== undefined ? { below: below as number } : {}),
+    ...(binding ? { signIn: { salt: binding.salt as string, digest: binding.digest as string } } : {}),
+    ...(claimedBy !== undefined ? { claimedBy: claimedBy as string } : {}),
+  };
+}
+
+const toHex = (bytes: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+
+/** Salted SHA-256 of a normalized email. Null where Web Crypto isn't available (insecure pages). */
+async function emailDigest(salt: string, email: string): Promise<string | null> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return null;
+  try {
+    return toHex(await subtle.digest('SHA-256', new TextEncoder().encode(`rentcheck.alertDraft:${salt}:${email.trim().toLowerCase()}`)));
+  } catch { return null; }
 }
 
 /**
- * After a verified sign-in, turns the stored draft back into the alert preview with the account's
- * email, and removes it. While listings are loading or the load failed (and can be retried), the
- * draft is kept and nothing is shown yet. A successful load without the listing clears it and says so.
+ * A sign-in link was just sent to `email` from the alert's Sign in button: tie the waiting draft to it.
+ * A draft already tied to a different email is deleted rather than handed to a second address.
  */
-export function restoreAlertDraft(storage: DraftStorage | null, deps: AlertDeps, status: ListingsStatus, now = Date.now()): AlertTurn | null {
-  if (!deps.account?.emailVerified) return null;
+export async function bindAlertDraft(storage: DraftStorage | null, email: string, now = Date.now()): Promise<'bound' | 'discarded' | 'none'> {
   const stored = peekAlertDraft(storage, now);
-  if (!stored) return null;
+  if (!stored || stored.claimedBy || !email.trim()) return 'none';
+  if (stored.signIn) {
+    if (await emailDigest(stored.signIn.salt, email) === stored.signIn.digest) return 'bound';
+    clearAlertDraft(storage);
+    return 'discarded';
+  }
+  const salt = toHex(globalThis.crypto.getRandomValues(new Uint8Array(16)));
+  const digest = await emailDigest(salt, email);
+  const current = peekAlertDraft(storage, now);
+  // Unchanged while hashing (another tab may have used or replaced it)?
+  if (!digest || !current || current.signIn || current.claimedBy || current.listingId !== stored.listingId || current.expires !== stored.expires) return 'none';
+  return writeDraft(storage, { ...current, signIn: { salt, digest } }) ? 'bound' : 'none';
+}
+
+/**
+ * After a verified sign-in: is the waiting draft this account's? 'mine' marks it claimed by `owner.id`
+ * (and drops the email hash); 'discarded' means it was someone else's or couldn't be tied to anyone.
+ */
+export async function claimAlertDraft(storage: DraftStorage | null, owner: { id: string; email: string }, now = Date.now()): Promise<'mine' | 'discarded' | 'none'> {
+  const stored = peekAlertDraft(storage, now);
+  if (!stored) return 'none';
+  if (stored.claimedBy) {
+    if (stored.claimedBy === owner.id) return 'mine';
+    clearAlertDraft(storage);
+    return 'discarded';
+  }
+  const matches = stored.signIn && ACCOUNT_ID.test(owner.id) && await emailDigest(stored.signIn.salt, owner.email) === stored.signIn.digest;
+  const current = peekAlertDraft(storage, now);
+  if (!current || current.listingId !== stored.listingId || current.expires !== stored.expires) return current?.claimedBy === owner.id ? 'mine' : 'none';
+  if (current.claimedBy) return current.claimedBy === owner.id ? 'mine' : (clearAlertDraft(storage), 'discarded');
+  if (!matches || current.signIn?.digest !== stored.signIn?.digest) { clearAlertDraft(storage); return 'discarded'; }
+  const { signIn: _signIn, ...rest } = current;
+  return writeDraft(storage, { ...rest, claimedBy: owner.id }) ? 'mine' : 'none';
+}
+
+/**
+ * After a verified sign-in, turns this account's claimed draft back into the alert preview with the
+ * account's email, and removes it. While listings are loading or the load failed (and can be retried),
+ * the draft is kept and nothing is shown yet. A successful load without the listing clears it and says so.
+ */
+export function restoreAlertDraft(storage: DraftStorage | null, deps: AlertDeps, status: ListingsStatus, ownerId: string | null, now = Date.now()): AlertTurn | null {
+  if (!deps.account?.emailVerified || !ownerId) return null;
+  const stored = peekAlertDraft(storage, now);
+  if (!stored || stored.claimedBy !== ownerId) return null;
   const turn = finishAfterSignIn({ listingId: stored.listingId, basis: stored.basis, below: stored.below, consented: true }, deps, status);
   if (!turn) return null; // still waiting for the listing: keep the draft
   clearAlertDraft(storage);
@@ -305,19 +402,21 @@ export function restoreAlertDraft(storage: DraftStorage | null, deps: AlertDeps,
 
 /**
  * What the chat runs whenever the account or the listings change: finish an alert from this
- * conversation, otherwise one kept while the renter followed an email link. Null means nothing to show yet.
+ * conversation, otherwise one kept while the renter followed an email link. Both need `claim` to say
+ * the draft is this account's. Null means nothing to show yet.
  */
-export function recoverAlertAfterSignIn(alert: AlertState | undefined, storage: DraftStorage | null, deps: AlertDeps, status: ListingsStatus, now = Date.now()): AlertTurn | null {
+export function recoverAlertAfterSignIn(alert: AlertState | undefined, storage: DraftStorage | null, deps: AlertDeps, status: ListingsStatus, claim: DraftClaim | null, now = Date.now()): AlertTurn | null {
+  if (!claim?.mine) return null; // not checked yet, or not this account's
   if (alert?.asked === 'signIn') {
     const turn = resumeAlertAfterSignIn(alert, deps, status);
     if (turn) clearAlertDraft(storage);
     return turn;
   }
-  return restoreAlertDraft(storage, deps, status, now);
+  return restoreAlertDraft(storage, deps, status, claim.ownerId, now);
 }
 
-/** Whether a stored draft can be shown now, so the bubble only opens when there's something to show. */
-export function alertDraftReady(storage: DraftStorage | null, deps: AlertDeps, status: ListingsStatus, now = Date.now()): boolean {
-  const stored = deps.account?.emailVerified ? peekAlertDraft(storage, now) : null;
-  return Boolean(stored && (status === 'ready' || deps.listings.some(listing => listing.id === stored.listingId)));
+/** Whether this account's stored draft can be shown now, so the bubble only opens when there's something to show. */
+export function alertDraftReady(storage: DraftStorage | null, deps: AlertDeps, status: ListingsStatus, ownerId: string | null, now = Date.now()): boolean {
+  const stored = deps.account?.emailVerified && ownerId ? peekAlertDraft(storage, now) : null;
+  return Boolean(stored && stored.claimedBy === ownerId && (status === 'ready' || deps.listings.some(listing => listing.id === stored.listingId)));
 }

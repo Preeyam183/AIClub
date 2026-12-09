@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { demoListings } from '../data/demo';
-import { marketListings } from './sources';
+import { marketFixtures } from './rentalSearchFixtures';
+import { demoCatalog, importedSearchListings } from './catalog';
 import { knownAreas, listingPrice, matchesArea, priceLabel, searchListings } from './rentalSearch';
 import { BUDGET_QUESTION, CHANGE_OR_SKIP_QUESTION, HELP, NEW_BUDGET_QUESTION, replyToRenter } from './searchChat';
 import type { ChatReply, ChatState } from './searchChat';
@@ -8,8 +9,8 @@ import { interpretLocally } from './searchInterpreter';
 import type { Listing } from '../types';
 import { EXAMPLES } from '../components/RentalSearchChat';
 
-// The same bundled listings the Browse page shows in demo mode.
-const listings: Listing[] = [...demoListings, ...marketListings];
+// Fixed offers keep the conversation assertions independent of catalog refreshes.
+const listings: Listing[] = [...demoListings, ...marketFixtures];
 const byId = (id: string) => listings.find(listing => listing.id === id)!;
 const ids = (reply: ChatReply) => reply.kind === 'results' ? reply.matches.map(match => match.listing.id).sort() : [];
 
@@ -75,7 +76,7 @@ describe('rental search chat', () => {
   it('keeps the other filters when the renter answers total rent', async () => {
     const { replies } = await converse('Two bedrooms up to $1,200', 'total');
     expect(replies[1]).toMatchObject({ kind: 'results', criteria: { beds: { min: 2, max: 2 }, budget: { max: 1200, basis: 'total' } } });
-    // No two-bedroom unit in the bundled data rents for $1,200 or less in total.
+    // No two-bedroom unit in the fixture rents for $1,200 or less in total.
     expect(replies[1].text).toMatch(/^No listings match 2 bedrooms, up to \$1,200 total rent\./);
   });
 
@@ -106,8 +107,9 @@ describe('rental search chat', () => {
   });
 
   it('finds listings for every example search the chat offers', async () => {
+    const demoSearchListings = [...demoListings, ...importedSearchListings(demoCatalog)];
     for (const example of EXAMPLES) {
-      const { replies: [reply] } = await converse(example);
+      const { reply } = await replyToRenter({}, example, { listings: demoSearchListings });
       expect(reply.kind, example).toBe('results');
       expect(reply.kind === 'results' && reply.total, example).toBeGreaterThan(0);
     }
@@ -187,7 +189,7 @@ describe('unclear messages', () => {
 });
 
 describe('room prices against a whole-unit budget', () => {
-  const roomSource = marketListings.find(listing => listing.source?.priceBasis === 'per_room')!;
+  const roomSource = marketFixtures.find(listing => listing.source?.priceBasis === 'per_room')!;
   const room: Listing = { ...roomSource, id: 'test-room', price: 900, beds: 4, status: 'published', source: { ...roomSource.source!, priceMax: null, pricePerBed: 900 } };
   const unit: Listing = { ...demoListings[2], id: 'test-unit', price: 3600, beds: 4 };
 
@@ -199,7 +201,7 @@ describe('room prices against a whole-unit budget', () => {
     expect(priceLabel(listingPrice(room))).toBe('$900 per bed (room price)');
   });
 
-  it('explains the exclusion in the chat using the bundled room listings', async () => {
+  it('explains the exclusion in the chat using room listings', async () => {
     const { replies: [total] } = await converse('4 bedrooms near College Ave up to $1,000 total');
     expect(total).toMatchObject({ kind: 'results', total: 0 });
     expect(total.text).toMatch(/^No listings match 4 bedrooms near College Ave, up to \$1,000 total rent\. \d+ room-only prices were left out/);

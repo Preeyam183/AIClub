@@ -11,7 +11,7 @@ export const BUDGET_OPTIONS = ['Total rent', 'Rent per bed'];
 export const CHANGE_OR_SKIP_QUESTION = 'Do you want to change the budget or skip it?';
 export const CHANGE_OR_SKIP_OPTIONS = ['Change budget', 'Skip budget'];
 export const NEW_BUDGET_QUESTION = 'What’s your new monthly budget? For example, “$1,000 per bed” or “$2,000 total.”';
-export const RESULT_LIMIT = 8;
+const RESULT_LIMIT = 8;
 export const HELP = 'I can find places to rent by area, bedrooms and budget. Try “Studio near College Ave under $1,500.”';
 export const NO_MATCH_FOLLOW_UP = 'Okay. Want to try a different area, a higher budget, or fewer filters?';
 export const CONFIRM_OPTIONS = ['Yes', 'No'];
@@ -21,7 +21,7 @@ const COUNT_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seve
 const countWord = (count: number) => COUNT_WORDS[count] ?? String(count);
 
 /** "five bedrooms", "one bedroom", "three or more bedrooms", "a studio". */
-export function bedsPhrase({ min, max }: NonNullable<SearchCriteria['beds']>): string {
+function bedsPhrase({ min, max }: NonNullable<SearchCriteria['beds']>): string {
   if (max === 0) return 'a studio';
   if (max === undefined) return `${countWord(min)} or more bedrooms`;
   if (min === max) return `${countWord(min)} bedroom${min === 1 ? '' : 's'}`;

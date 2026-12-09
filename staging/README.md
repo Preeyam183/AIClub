@@ -8,13 +8,15 @@ Full acceptance needs Linux x86-64 with an NVIDIA GPU, Docker with GPU container
 
 Copy `staging/.env.example` to `staging/.env.local` and provide the staging database connection, Supabase project URL, and server-only service-role key. Set the optional TUS URL when a custom storage hostname is required. Use a database connection that can run the migrations and serves the API and its worker. Check that the project's Storage upload limits allow files up to 40 MiB.
 
-On a fresh disposable project, apply the base marketplace and tour migrations in filename order. Run the following from `staging` after setting the database URL in your shell.
+On a fresh disposable project, apply the marketplace, tour, and imported-catalog migrations in filename order. Run the following from `staging` after setting the database URL in your shell.
 
 ```sh
 for migration in ../supabase/migrations/*.sql; do
   psql "$TOUR_DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration" || exit 1
 done
 ```
+
+To test a live mixed catalog, run the [curated import](../rentcheck-pipeline/README.md) against the same disposable project.
 
 Copy the repository root's `.env.example` to `.env.local`. Set the staging project URL and publishable key, and add these feature settings for a browser on the Linux host.
 
