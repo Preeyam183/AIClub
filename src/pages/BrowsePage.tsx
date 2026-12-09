@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowDown, ArrowUpRight, Box, MapPin, Search, SlidersHorizontal } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { campusAreas, catalogId, filterCatalog } from '../lib/catalog';
 import type { BrowseFilters, CatalogEntry } from '../lib/catalog';
 import { defaultFilters } from '../lib/listings';
 import { isDemo } from '../lib/supabase';
-import { useCatalog } from '../lib/useCatalog';
+import type { useCatalog } from '../lib/useCatalog';
 import { ListingCard } from '../components/ListingCard';
 import { ImportedCard } from '../components/ImportedCard';
 import { EmptyState } from '../components/Layout';
@@ -49,7 +49,7 @@ function ListingResults({ entries, returnTo }: { entries: CatalogEntry[]; return
 
 export function BrowsePage() {
   const { listings, loading, loadError, refresh } = useApp();
-  const imported = useCatalog();
+  const imported = useOutletContext<ReturnType<typeof useCatalog>>();
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => fromSearch(params), [params]);
   const [draft, setDraft] = useState({ query: filters.query, maxPrice: filters.maxPrice, beds: filters.beds });

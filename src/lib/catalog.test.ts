@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { demoListings } from '../data/demo';
-import { demoCatalog, filterCatalog, sourceLink } from './catalog';
+import { demoCatalog, filterCatalog, importedSearchListings, sourceLink } from './catalog';
 import type { BrowseFilters, ImportedListing } from './catalog';
 import { defaultFilters } from './listings';
 import { checkPrice, eligibleComparables } from './priceCheck';
@@ -30,6 +30,17 @@ describe('unified catalog', () => {
       .toEqual([{ kind: 'imported', listing: row }, { kind: 'imported', listing: unknownPrice }]);
     expect(sourceLink('javascript:void(0)')).toBeNull();
     expect(sourceLink('https://someone@example.test/')).toBeNull();
+  });
+
+  it('gives chat active, priced catalog offers and keeps their source links and rent basis', () => {
+    const room = { ...row, source: 'other', price_basis: 'per_room', price_monthly: 850 };
+    expect(importedSearchListings([
+      row, room, { ...row, status: 'inactive' }, { ...row, price_monthly: null },
+      { ...row, source_url: 'javascript:void(0)' },
+    ])).toMatchObject([
+      { id: `${row.source}:${row.source_id}`, price: 2000, source: { priceBasis: 'per_unit', url: row.source_url } },
+      { id: 'other:fixture', price: 850, source: { priceBasis: 'per_room', url: row.source_url } },
+    ]);
   });
 });
 

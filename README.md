@@ -18,6 +18,19 @@ Supabase Auth handles sessions. Postgres stores landlord listings, favorites, in
 
 The [Edge Functions](supabase/functions) handle marketplace changes, price checks, catalog import, signed tour access, and the optional paid assistant. Apply the [root migrations](supabase/migrations) and deploy the functions through the existing project connection. For subsequent imports use the [data pipeline](rentcheck-pipeline/README.md). Preserve the server-side and frontend upload flags in their disabled state until the worker passes the CV acceptance tests.
 
+## Ask RentCheck
+
+Open the **Ask RentCheck** bubble on Browse to search by area, bedrooms, and budget. The chat uses the same posted listings and imported catalog as Browse. Matches for imported offers open the source site. Search uses built-in rules by default. Set `VITE_ASSISTANT_API_ORIGIN` to the [optional Gemini service](services/assistant/README.md) to enable Gemini interpretation.
+
+## Price-drop alert emails
+
+Renters can save an alert for a listing posted on RentCheck. The [worker](supabase/jobs/priceAlertCheck.ts) records each new qualifying price drop and sends it through [Resend](supabase/jobs/emailProvider.ts). It uses an idempotency key to guard against duplicate sends. Automatic delivery needs a hosted worker and schedule.
+
+- `npm run alerts:dry-run` runs the worker with local test data and a fake email provider.
+- `npm run alerts:send-test -- --listing <listing id> --to <verified recipient>` checks settings without connecting. Add `--send` to queue and send at most one email for that listing and recipient.
+
+Configure `ALERT_DATABASE_URL`, `RESEND_API_KEY`, `RENTCHECK_SITE_URL`, and optionally `ALERT_EMAIL_FROM` in the Git-ignored `.env.alerts.local` for a local test. The worker uses a server-only Postgres connection to read verified addresses and write delivery records. Keep its database credentials and Resend key off the frontend.
+
 ## Verify and build
 
     npm test

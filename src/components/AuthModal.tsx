@@ -5,7 +5,8 @@ import { useApp, errorText } from '../context/AppContext';
 import { isDemo, supabase } from '../lib/supabase';
 import { Modal } from './Modal';
 
-export function AuthModal() {
+/** `onLinkSent` runs after a sign-in link was sent, with the address it went to. */
+export function AuthModal({ onLinkSent }: { onLinkSent?: (email: string) => Promise<unknown> } = {}) {
   const { setAuthOpen, demoSignIn } = useApp();
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -18,6 +19,7 @@ export function AuthModal() {
     try {
       const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: window.location.origin } });
       if (error) throw error;
+      try { await onLinkSent?.(email.trim()); } catch { /* the link still works; a draft just won't be restored */ }
       setSent(true);
     } catch (error) { setError(errorText(error)); }
     finally { setBusy(false); }

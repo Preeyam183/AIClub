@@ -1,4 +1,11 @@
-"""RentCheck "Ask about this place" AI fallback.
+"""RentCheck assistant service.
+
+Two independent endpoints, each enabled by its own server-side key:
+- POST /api/v1/assistant: "Ask about this place" AI fallback (Claude, ANTHROPIC_API_KEY).
+- POST /api/v1/rental-search: Ask RentCheck message interpretation (Gemini, GEMINI_API_KEY);
+  see rental_search.py.
+
+"Ask about this place" AI fallback:
 
 The website answers size and listing questions itself. Anything else (open questions such as
 "is this good for someone who works from home?") comes here. Claude gets the listing and the
@@ -10,13 +17,18 @@ import json
 import logging
 import operator
 import os
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+from . import rental_search
+from .rate_limit import RentalSearchGuard, RentalSearchLimits
+from .rental_search import RentalSearchReply, RentalSearchRequest
 
 log = logging.getLogger(__name__)
 API_URL = "https://api.anthropic.com/v1/messages"
@@ -138,14 +150,32 @@ async def ask_claude(body: Question, *, client: httpx.AsyncClient, api_key: str,
     return Reply(text="That question needs more working out than I can do here. Try asking it a simpler way.", highlight=[])
 
 
-def create_app(*, api_key: str, model: str, origins: list[str], transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+def create_app(*, api_key: str | None, model: str, origins: list[str], transport: httpx.AsyncBaseTransport | None = None,
+               gemini_api_key: str | None = None, gemini_model: str = rental_search.DEFAULT_MODEL,
+               rental_search_limits: RentalSearchLimits | None = None,
+               rental_search_deadline: float = rental_search.DEFAULT_DEADLINE_SECONDS) -> FastAPI:
+    """`api_key` is the Anthropic key for /assistant; `gemini_api_key` enables /rental-search. Either may be missing."""
     app = FastAPI(title="RentCheck assistant")
-    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["POST"], allow_headers=["Content-Type"])
+    # Rental search only: rate limits and a size cap, checked before the body is read. Added before
+    # CORS so CORS wraps it, and refusals still carry CORS headers the browser can read.
+    app.add_middleware(RentalSearchGuard, limits=rental_search_limits or RentalSearchLimits())
+    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["POST"], allow_headers=["Content-Type"],
+                       expose_headers=["Retry-After"])
     client = httpx.AsyncClient(transport=transport)
 
     @app.post("/api/v1/assistant", response_model=Reply)
     async def assistant(body: Question) -> Reply:
+        if not api_key:
+            raise HTTPException(503, "The listing assistant isn't configured.")
         return await ask_claude(body, client=client, api_key=api_key, model=model)
+
+    @app.post("/api/v1/rental-search", response_model=RentalSearchReply)
+    async def rental_search_endpoint(body: RentalSearchRequest, request: Request) -> RentalSearchReply:
+        if not gemini_api_key:
+            raise HTTPException(503, "Rental search AI isn't configured.")
+        work = rental_search.interpret_with_gemini(body, client=client, api_key=gemini_api_key, model=gemini_model,
+                                                   deadline=rental_search_deadline)
+        return await rental_search.run_unless_disconnected(work, request.receive)
 
     @app.get("/healthz")
     async def health() -> dict[str, str]:
@@ -154,13 +184,31 @@ def create_app(*, api_key: str, model: str, origins: list[str], transport: httpx
     return app
 
 
+# Vite prints either address for the local site, so allow both by default.
+DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+
+
+def app_from_env(env: Mapping[str, str]) -> FastAPI:
+    """Starts with either key: rental search needs only GEMINI_API_KEY."""
+    api_key = env.get("ANTHROPIC_API_KEY", "").strip() or None
+    gemini_api_key = env.get("GEMINI_API_KEY", "").strip() or None
+    if not api_key and not gemini_api_key:
+        raise SystemExit("Set GEMINI_API_KEY (rental search) and/or ANTHROPIC_API_KEY (listing questions) before starting the assistant service.")
+    origins = [o.strip() for o in env.get("ASSISTANT_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()]
+    try:
+        limits = RentalSearchLimits.from_env(env)
+        deadline = rental_search.parse_deadline(env.get("RENTAL_SEARCH_DEADLINE_SECONDS"))
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    return create_app(api_key=api_key, model=env.get("ASSISTANT_MODEL", "claude-sonnet-5-5"), origins=origins,
+                      gemini_api_key=gemini_api_key, gemini_model=env.get("RENTAL_SEARCH_MODEL", rental_search.DEFAULT_MODEL),
+                      rental_search_limits=limits, rental_search_deadline=deadline)
+
+
 def main() -> None:
-    api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    if not api_key:
-        raise SystemExit("Set ANTHROPIC_API_KEY before starting the assistant service.")
-    origins = [o.strip() for o in os.environ.get("ASSISTANT_CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
-    app = create_app(api_key=api_key, model=os.environ.get("ASSISTANT_MODEL", "claude-sonnet-5-5"), origins=origins)
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8090")))
+    # proxy_headers=False: uvicorn would otherwise take the client address from X-Forwarded-For whenever
+    # the connection comes from this machine. Rental search decides that itself (RENTAL_SEARCH_TRUSTED_PROXIES).
+    uvicorn.run(app_from_env(os.environ), host="0.0.0.0", port=int(os.environ.get("PORT", "8090")), proxy_headers=False)
 
 
 if __name__ == "__main__":

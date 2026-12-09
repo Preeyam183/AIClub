@@ -1,6 +1,6 @@
 import snapshot from '../data/imported-listings.json';
 import type { Filters, Listing, ListingType } from '../types';
-import { pricePerBed, tierOf } from './sources';
+import { marketOffer, pricePerBed, tierOf } from './sources';
 import { filterListings } from './listings';
 import { supabase } from './supabase';
 
@@ -32,6 +32,18 @@ export function sourceLink(value: string | null) {
   }
 }
 
+const isBrowsableOffer = (row: ImportedListing) =>
+  row.status === 'active' && (row.source_tier ?? 4) <= 4 && Boolean(sourceLink(row.source_url));
+
+/** Use the same active offers as Browse, with a known price and rent basis for comparison. */
+export function importedSearchListings(rows: ImportedListing[]): Listing[] {
+  return rows.flatMap(row => {
+    const type = importedKinds[row.listing_kind];
+    if (!type || !isBrowsableOffer(row)) return [];
+    return marketOffer(row, catalogId(row), type) ?? [];
+  });
+}
+
 export async function fetchImportedCatalog(signal: AbortSignal): Promise<ImportedListing[]> {
   if (!supabase) return demoCatalog;
   const rows: ImportedListing[] = [];
@@ -55,7 +67,7 @@ export function filterCatalog(listings: Listing[], imported: ImportedListing[], 
   }
   if (filters.source !== 'landlord') {
     const matches = imported.filter(row => {
-      if (row.status !== 'active' || (row.source_tier ?? 4) > 4 || !sourceLink(row.source_url)) return false;
+      if (!isBrowsableOffer(row)) return false;
       if (filters.maxTier && (row.source_tier ?? 4) > Number(filters.maxTier)) return false;
       if (campus && ![row.nearest_campus, row.area].some(value => value?.toLowerCase().includes(campus))) return false;
       if (query && ![importedTitle(row), row.address, row.area, row.nearest_campus, row.zip_code,

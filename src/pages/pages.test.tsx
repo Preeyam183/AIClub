@@ -9,8 +9,12 @@ import { PriceCheckPage } from './PriceCheckPage';
 import { ListingPage } from './ListingPage';
 import { ListingFormPage } from './ListingFormPage';
 import { MyListingsPage } from './MyListingsPage';
-import { SavedPage } from './SavedPage';
+import { SavedAlertsList, SavedPage } from './SavedPage';
 import { DEMO_USER_ID, demoListings } from '../data/demo';
+import { AlertPreviewCard, EXAMPLES, GREETING, RentalSearchChat } from '../components/RentalSearchChat';
+import { marketFixtures } from '../lib/rentalSearchFixtures';
+import { ChatSession } from '../lib/chatSession';
+import { listingPrice } from '../lib/rentalSearch';
 
 // Keep page tests deterministic and offline even after a developer adds real
 // project credentials to .env.local.
@@ -44,6 +48,91 @@ describe('page rendering', () => {
     expect(html).toContain('value="1800"');
     expect(html).toContain('value="per_unit" selected=""');
     expect(html).toContain('value="2" selected=""');
+  });
+  it('starts the Ask RentCheck bubble closed and silent on Browse', () => {
+    const html = render('/');
+    expect(html).toMatch(/<button[^>]*class="ask-rentcheck-launcher"[^>]*aria-expanded="false"[^>]*>.*Ask RentCheck<\/span><\/button>/);
+    expect(html).not.toContain(GREETING);
+    expect(html).not.toContain('role="dialog"');
+    expect(html).not.toContain(EXAMPLES[0]);
+  });
+  it('hides the bubble on other pages', () => {
+    expect(render('/listings/maple-loft')).toMatch(/<div class="ask-rentcheck" hidden="">/);
+    expect(render('/')).toMatch(/<div class="ask-rentcheck">/);
+  });
+  it('shows a price-drop alert preview that is clearly not set', () => {
+    const listing = marketFixtures.find(item => item.id === 'nb-och-66-sicard')!;
+    const preview = { listing, price: listingPrice(listing), basis: 'per_bed' as const, below: 1100, current: 1200, saving: 'off' as const };
+    const card = (email: string | null, onSignIn?: () => void) => renderToString(<MemoryRouter><AlertPreviewCard preview={{ ...preview, email }} onSignIn={onSignIn} /></MemoryRouter>);
+    const signedIn = card('renter.one@example.edu');
+    expect(signedIn).toContain('Price-drop alert · Preview');
+    expect(signedIn).toContain(`href="${listing.source?.url}"`);
+    expect(signedIn).toContain('Starting at $2,400/month · $1,200 per bed');
+    expect(signedIn).toContain('the listed rent drops below $1,100 per bed');
+    expect(signedIn).toContain('renter.one@example.edu');
+    expect(signedIn).toContain('Not set: saving alerts isn’t connected yet.');
+    expect(signedIn).not.toContain('>Sign in</button>');
+    const signedOut = card(null, () => undefined);
+    expect(signedOut).toContain('Your verified email, after you sign in');
+    expect(signedOut).toContain('>Sign in</button>');
+  });
+  describe('saving a price-drop alert', () => {
+    const posted = { ...demoListings[0], id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: 'Sunny apartment', price: 2000, beds: 3 };
+    const preview = { listing: posted, price: listingPrice(posted), basis: 'total' as const, below: null, current: 2000, email: 'renter.one@example.edu', saving: 'saveable' as const };
+    const card = (props: Partial<Parameters<typeof AlertPreviewCard>[0]>) =>
+      renderToString(<MemoryRouter><AlertPreviewCard preview={preview} onSave={() => undefined} {...props} /></MemoryRouter>);
+
+    it('offers to save a posted listing’s alert, still marked not saved', () => {
+      const html = card({});
+      expect(html).toContain('Price-drop alert · Preview');
+      expect(html).toContain('Not saved yet.');
+      expect(html).toContain('>Save alert</button>');
+      expect(html).toContain('renter.one@example.edu');
+      expect(html).not.toContain('Alert saved');
+    });
+    it('disables the button while saving, so one click saves once', () => {
+      expect(card({ save: { status: 'saving' } })).toMatch(/<button[^>]*disabled=""[^>]*>Saving…<\/button>/);
+    });
+    it('shows a failed save with a retry and no claim that it saved', () => {
+      const html = card({ save: { status: 'error', error: 'Couldn’t reach RentCheck. Check your connection and try again.' } });
+      expect(html).toContain('role="alert"');
+      expect(html).toContain('Couldn’t reach RentCheck. Check your connection and try again.');
+      expect(html).toContain('>Try again</button>');
+      expect(html).not.toContain('Alert saved');
+    });
+    it('says it’s saved only after a successful save, and links to turning it off', () => {
+      const html = card({ save: { status: 'saved' } });
+      expect(html).toContain('Price-drop alert · Saved');
+      expect(html).toContain('Alert saved. Email delivery isn’t enabled yet.');
+      expect(html).toContain('href="/saved#price-alerts"');
+      expect(html).not.toContain('Save alert');
+    });
+    it('keeps bundled market listings as previews with no save button', () => {
+      const market = marketFixtures.find(item => item.id === 'nb-och-66-sicard')!;
+      const html = card({ preview: { ...preview, listing: market, price: listingPrice(market), saving: 'market' } });
+      expect(html).toContain('Not set: alerts for listings from other sites stay in preview until their prices refresh from the source.');
+      expect(html).not.toContain('Save alert');
+      expect(html).not.toContain('>Sign in</button>');
+    });
+    it('lists saved alerts with a way to turn each off', () => {
+      const alerts = [{ id: 'alert-1', listing_id: posted.id, basis: 'per_bed' as const, threshold: 650, created_at: '2026-12-04T15:00:00Z' }];
+      const list = (status: 'ready' | 'loading' | 'error', items = alerts) => renderToString(<MemoryRouter><SavedAlertsList alerts={items} status={status} listings={[posted]} onRetry={() => undefined} onTurnOff={async () => undefined} /></MemoryRouter>);
+      const html = list('ready');
+      expect(html).toContain('id="price-alerts"');
+      expect(html).toContain('Email delivery isn’t enabled yet');
+      expect(html).toContain('Sunny apartment');
+      expect(html).toContain('Email when the listed rent drops below $650 per bed');
+      expect(html).toContain('aria-label="Turn off the alert for Sunny apartment"');
+      expect(list('ready', [])).toContain('No price-drop alerts yet.');
+      expect(list('error')).toContain('We couldn’t load your alerts.');
+    });
+  });
+  it('opens the chat with the greeting, runnable examples and a labelled close button', () => {
+    const html = renderToString(<MemoryRouter><RentalSearchChat session={new ChatSession({ listings: demoListings, accountId: null, account: null })} listings={demoListings} headingId="chat-heading" onClose={() => undefined} /></MemoryRouter>);
+    expect(html).toContain('<h2 id="chat-heading">Ask RentCheck</h2>');
+    expect(html).toContain(GREETING);
+    for (const example of EXAMPLES) expect(html).toContain(`>${example}</button>`);
+    expect(html).toContain('aria-label="Close Ask RentCheck"');
   });
   it('opens every sample listing directly and handles missing listings', () => {
     for (const item of demoListings) {

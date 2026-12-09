@@ -3,14 +3,14 @@ import { demoCatalog, fetchImportedCatalog } from './catalog';
 import type { ImportedListing } from './catalog';
 import { isDemo } from './supabase';
 
-export function useCatalog() {
+export function useCatalog(enabled = true) {
   const [rows, setRows] = useState<ImportedListing[]>(isDemo ? demoCatalog : []);
   const [loading, setLoading] = useState(!isDemo);
   const [error, setError] = useState(false);
   const [request, setRequest] = useState(0);
 
   useEffect(() => {
-    if (isDemo) return;
+    if (isDemo || !enabled) return;
     const controller = new AbortController();
     setLoading(true);
     setError(false);
@@ -22,7 +22,7 @@ export function useCatalog() {
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [request]);
+  }, [enabled, request]);
 
   return { rows, loading, error, retry: () => setRequest(value => value + 1) };
 }
