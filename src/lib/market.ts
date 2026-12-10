@@ -134,3 +134,13 @@ export function pulse(rows: Row[]): Pulse {
 
 export const shortDate = (value: string | null) => value
   ? new Date(`${value.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—';
+
+/** Apply admin decisions: hidden listings drop out (unless keepHidden), photos and tier overrides apply. */
+export function applyAdmin(rows: Row[], admin: Record<string, { status?: string; photo?: string; tier?: number }>, keepHidden = false): Row[] {
+  return rows.flatMap(row => {
+    const entry = admin[row.key];
+    if (!entry) return [row];
+    if (entry.status === 'hidden' && !keepHidden) return [];
+    return [{ ...row, image: entry.photo ?? row.image, tier: entry.tier ?? row.tier }];
+  });
+}

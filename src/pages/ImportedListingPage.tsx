@@ -6,7 +6,8 @@ import { importedPriceCheckPath, importedRent, importedTitle, isBrowsableImport,
 import type { ImportedListing } from '../lib/catalog';
 import { bedroomLabel, dateLabel } from '../lib/listings';
 import type { useCatalog } from '../lib/useCatalog';
-import { comparisonDate, toRow } from '../lib/market';
+import { applyAdmin, comparisonDate, toRow } from '../lib/market';
+import { useAdmin } from '../lib/adminStore';
 import { isDemo } from '../lib/supabase';
 import { ComparablesSection, LocationSection, ShaderCover, TrustSection, VerdictPanel } from '../components/DetailParts';
 import { TierBadge, VerdictChip } from '../components/ui';
@@ -36,7 +37,8 @@ function ImportedListingDetails({ listing, pool }: { listing: ImportedListing; p
   const { amount, basis } = importedRent(listing);
   const url = sourceLink(listing.source_url);
   const hasFacts = listing.bedrooms != null || listing.bathrooms != null || listing.square_feet != null;
-  const row = toRow({ kind: 'imported', listing }, pool, comparisonDate(pool, isDemo));
+  const admin = useAdmin();
+  const row = applyAdmin([toRow({ kind: 'imported', listing }, pool, comparisonDate(pool, isDemo))], admin, true)[0];
 
   return <>
     <header className="details-lead">

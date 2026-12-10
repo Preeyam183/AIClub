@@ -119,9 +119,9 @@ function LeafletBase({ host, onReady, onMove, single }: BaseProps) {
   useEffect(() => {
     if (!host.current) return;
     const map = L.map(host.current, { zoomControl: false, zoomAnimation: false, fadeAnimation: true, scrollWheelZoom: !single, attributionControl: true }).setView([CENTER.lat, CENTER.lng], 14);
-    L.tileLayer('https://{s}.basemap.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      maxZoom: 19, subdomains: 'abcd',
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, className: 'osm-tiles',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(map);
     map.on('move zoom resize viewreset', onMove);
     const observer = new ResizeObserver(() => { map.invalidateSize(); onMove(); });

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, Bell, Box, Calculator, Check, ChevronDown, Heart, House, LayoutList, LogOut, Map as MapIcon, Menu, Plus, Search, ShieldCheck, Store, X } from 'lucide-react';
+import { ArrowUpRight, Bell, Box, Calculator, Check, ChevronDown, Heart, House, LayoutDashboard, LayoutList, LogOut, Map as MapIcon, Menu, Plus, Search, ShieldCheck, Store, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isDemo } from '../lib/supabase';
 import { importedSearchListings } from '../lib/catalog';
 import { useCatalog } from '../lib/useCatalog';
 import { AuthModal } from './AuthModal';
 import { AskRentCheck } from './AskRentCheck';
+import { isAdmin } from '../lib/adminStore';
 import { alertAccount, alertThreshold, bindAlertDraft, browserStorage } from '../lib/priceAlerts';
 import { dateLabel, money } from '../lib/listings';
 
@@ -23,7 +24,7 @@ export function Layout() {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const onBrowse = pathname === '/';
-  const catalog = useCatalog(onBrowse || pathname.startsWith('/listings/imported/') || pathname.startsWith('/listings/nb-') || pathname.startsWith('/listings/'));
+  const catalog = useCatalog(onBrowse || pathname.startsWith('/listings/') || pathname === '/admin');
   const searchable = useMemo(() => [...listings, ...importedSearchListings(catalog.rows)], [listings, catalog.rows]);
   const [authForAlert, setAuthForAlert] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -55,6 +56,7 @@ export function Layout() {
     { to: '/my-listings', label: 'My listings', icon: Store },
     { to: '/sample-tour', label: '3D tour', icon: Box },
     { to: '/sources', label: 'Trust tiers', icon: ShieldCheck },
+    ...(isAdmin(user?.email, isDemo) ? [{ to: '/admin', label: 'Admin', icon: LayoutDashboard }] : []),
   ];
 
   return <div className={`app-shell${drawer ? ' drawer-open' : ''}${onBrowse ? ' is-browse' : ''}`}>
