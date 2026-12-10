@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useLocation, useOutletContext, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useOutletContext, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Bath, BedDouble, CalendarDays, Check, ChevronLeft, ChevronRight, Heart, Home, Mail, MapPin, Scan, Send } from 'lucide-react';
 import { useApp, errorText } from '../context/AppContext';
 import { bedroomLabel, dateLabel, money } from '../lib/listings';
@@ -9,7 +9,7 @@ import { ImportedListingPage } from './ImportedListingPage';
 import { EmptyState } from '../components/Layout';
 import { Modal } from '../components/Modal';
 import { ListingTour } from '../components/TourPanel';
-import { sampleListingIds } from '../data/demo';
+import { sampleListingIds, scanDemos } from '../data/demo';
 import { connectedTours, tourEnabled } from '../lib/tours';
 import type { useCatalog } from '../lib/useCatalog';
 import { comparisonDate, toRow } from '../lib/market';
@@ -20,6 +20,7 @@ import { readMeta } from '../lib/listingMeta';
 
 export function ListingPage() {
   const { id } = useParams();
+  if (scanDemos.some(scan => scan.id === id)) return <Navigate to={`/sample-tour?scan=${id}`} replace />;
   if (id?.startsWith('nb-')) return <ImportedListingPage legacySourceId={id.slice(3)} />;
   return <LandlordListingPage key={id} id={id} />;
 }
@@ -61,7 +62,7 @@ function LandlordListingPage({ id }: { id: string | undefined }) {
       <div className="detail-photo"><img src={photos[photoIndex] || photos[0]} alt={listing.images.length ? `${listing.title}, photo ${photoIndex + 1}` : 'Apartment interior placeholder; the owner has not added photos'} />{photos.length > 1 && <><button aria-label="Previous photo" className="photo-arrow prev" onClick={() => setPhotoIndex((photoIndex - 1 + photos.length) % photos.length)}><ChevronLeft /></button><button aria-label="Next photo" className="photo-arrow next" onClick={() => setPhotoIndex((photoIndex + 1) % photos.length)}><ChevronRight /></button><span className="photo-count">{photoIndex + 1} / {photos.length}</span></>}{!listing.images.length && <span className="photo-count">Example image · photos coming soon</span>}</div>
       <VerdictPanel row={row} checkHref={`/check?${priceCheck}`} />
     </div>
-    <PanoSection key={`pano-${listing.id}`} tourId={listing.id} />
+    <PanoSection key={`pano-${listing.id}`} tourId={listing.id} editable={isOwner || isDemo} />
     <ListingTour key={listing.id} listing={listing} demo={isDemo}
       tours={tourEnabled && listing.status === 'published' && (isDemo ? sampleListingIds.has(listing.id) : connectedTours)} />
     <div className="detail-columns"><div className="detail-main">

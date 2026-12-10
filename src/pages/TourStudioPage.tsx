@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, Download, Film, Loader2, Plus, Save, Trash2, Video } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { isDemo } from '../lib/supabase';
+import type { Listing } from '../types';
 import { videoToPanorama } from '../lib/videoPano';
 import { loadStudioTour, saveStudioTour } from '../lib/panoStore';
 import { PanoTour } from '../components/PanoTour';
@@ -12,19 +14,37 @@ const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').re
 const fresh = (label: string): Draft => ({ key: crypto.randomUUID(), label, status: 'empty', progress: 0, step: '', arrowU: 0.5 });
 
 export function TourStudioPage() {
-  const { listings, notify } = useApp();
+  const { listings, user } = useApp();
   const [params, setParams] = useSearchParams();
-  const listingId = params.get('listing') || listings[0]?.id || '';
-  const listing = listings.find(item => item.id === listingId);
-  const [rooms, setRooms] = useState<Draft[]>([fresh('Living room'), fresh('Bedroom')]);
+  const choices = isDemo ? listings : listings.filter(listing => listing.owner_id === user?.id);
+  const requestedId = params.get('listing');
+  const listing = requestedId === null ? choices[0] : choices.find(item => item.id === requestedId);
+  return <TourStudioDraft key={listing?.id ?? 'standalone'} listing={listing} choices={choices}
+    onListingChange={id => setParams({ listing: id })} />;
+}
+
+function TourStudioDraft({ listing, choices, onListingChange }: {
+  listing?: Listing;
+  choices: Listing[];
+  onListingChange: (id: string) => void;
+}) {
+  const { notify } = useApp();
+  const listingId = listing?.id ?? '';
+  const [rooms, setRooms] = useState<Draft[]>(() => [fresh('Living room'), fresh('Bedroom')]);
+  const [loading, setLoading] = useState(Boolean(listingId));
   const [saving, setSaving] = useState(false);
 
-  // Load an existing studio tour for this listing so it can be edited.
   useEffect(() => {
+    if (!listingId) return;
     let active = true;
     void loadStudioTour(listingId).then(tour => {
-      if (!active || !tour) return;
-      setRooms(tour.rooms.map(room => ({ ...fresh(room.label), status: 'ready', progress: 1, image: room.image, vfov: room.vfov, width: room.width ? String(room.width) : '', length: room.length ? String(room.length) : '', arrowU: room.links.find(link => link.u)?.u ?? 0.5 })));
+      if (!active) return;
+      if (tour) setRooms(tour.rooms.map(room => ({
+        ...fresh(room.label), status: 'ready', progress: 1, image: room.image, vfov: room.vfov,
+        width: room.width ? String(room.width) : '', length: room.length ? String(room.length) : '',
+        arrowU: room.links[0]?.u ?? 0.5,
+      })));
+      setLoading(false);
     });
     return () => { active = false; };
   }, [listingId]);
@@ -62,7 +82,7 @@ export function TourStudioPage() {
   async function save() {
     if (!tour || !listingId) return;
     setSaving(true);
-    try { await saveStudioTour(tour, listingId); notify('Tour saved. It now shows on the listing page.'); }
+    try { await saveStudioTour(tour, listingId); notify('Tour saved in this browser.'); }
     catch { notify('This browser couldn’t save the tour. Try downloading it instead.', true); }
     finally { setSaving(false); }
   }
@@ -80,11 +100,11 @@ export function TourStudioPage() {
     <div className="properties-head">
       <div><p className="eyebrow">Tour studio</p><h1>Make a 360° tour from phone videos</h1><p>One short video per room. Everything is processed in your browser; nothing is uploaded.</p></div>
       <div className="properties-actions">
-        <label className="select-pill"><span className="sr-only">Listing</span><select aria-label="Listing" value={listingId} onChange={event => setParams({ listing: event.target.value })}>{listings.map(item => <option key={item.id} value={item.id}>{item.address || item.title}</option>)}</select></label>
+        <label className="select-pill"><span className="sr-only">Listing</span><select aria-label="Listing" value={listingId} onChange={event => onListingChange(event.target.value)}><option value="">Standalone tour</option>{choices.map(item => <option key={item.id} value={item.id}>{item.address || item.title}</option>)}</select></label>
       </div>
     </div>
 
-    <div className="studio-grid">
+    {loading ? <p role="status">Loading this listing’s tour…</p> : <div className="studio-grid">
       <div className="studio-left">
         <section className="panel studio-tips"><h2><Video size={18} /> How to film each room</h2>
           <ol><li>Stand in the middle of the room, phone at chest height, lights on.</li><li>Start recording and turn slowly in one full circle, about 20–30 seconds. Turn your body, not just the phone.</li><li>Keep the phone level and go a little past where you started, so the circle closes. Landscape or portrait both work.</li></ol></section>
@@ -118,13 +138,13 @@ export function TourStudioPage() {
           {tour ? <PanoTour key={tour.rooms.map(room => room.id + room.image.length + room.links.map(link => link.u).join()).join()} tour={tour} />
             : <div className="studio-empty"><Video size={28} strokeWidth={1.4} /><p>Your rooms appear here as you add videos. Drag to look around, and use the arrow slider to put each arrow on the doorway.</p></div>}
           <div className="studio-actions">
-            <button className="button blue" disabled={!tour || saving || !listingId} onClick={() => void save()}><Save size={16} />{saving ? 'Saving…' : 'Save to listing'}</button>
+            <button className="button blue" disabled={!tour || saving || !listingId} onClick={() => void save()}><Save size={16} />{saving ? 'Saving…' : 'Save in this browser'}</button>
             <button className="button outline" disabled={!tour} onClick={download}><Download size={16} />Download tour file</button>
             {listingId && <Link className="text-link" to={`/listings/${listingId}`}>Open the listing <ArrowUpRight size={14} /></Link>}
           </div>
-          <p className="muted-small">Saved tours stay in this browser for the demo. For everyone to see it, download the tour file and put it in <code>public/tours/360/{listingId || '<listing-id>'}/tour.json</code>.</p>
+          <p className="muted-small">Saved tours stay in this browser. Download a tour file to keep a copy.</p>
         </section>
       </div>
-    </div>
+    </div>}
   </div>;
 }
