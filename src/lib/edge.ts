@@ -7,6 +7,7 @@ export const edgeKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.m
 export class EdgeRequestError extends Error {
   constructor(readonly status: number, readonly code: string) {
     super({
+      assistant_timeout: 'Gemini took too long to answer. Try asking again.',
       assistant_unavailable: 'Gemini is unavailable right now. Try again in a moment.',
       assistant_limit: 'You’ve reached the chat limit. Try again later.',
       authentication_required: 'Sign in again and try once more.',

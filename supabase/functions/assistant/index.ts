@@ -3,6 +3,8 @@ import { HttpError, json, readObject, requireUser, serve, uuid } from '../_share
 import { checkPrice } from '../_shared/price.ts';
 import { readPriceComparables } from '../_shared/priceCatalog.ts';
 
+const LISTING_ASSISTANT_TIMEOUT_MS = 20000;
+
 const schema = {
   type: 'object',
   additionalProperties: false,
@@ -82,7 +84,7 @@ serve(async req => {
     question: redactText(question),
     ...context,
     tour: { rooms, objects },
-  }, req.signal, schema);
+  }, req.signal, schema, LISTING_ASSISTANT_TIMEOUT_MS);
   let answer;
   try { answer = JSON.parse(output); }
   catch { throw new HttpError(502, 'assistant_unavailable'); }
