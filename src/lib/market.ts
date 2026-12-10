@@ -7,6 +7,14 @@ import type { Placed } from './geo';
 import { tierOf } from './sources';
 import type { ListingType } from '../types';
 
+const MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
+/** A real street photo of the building from Google Street View, when a Maps key is configured. */
+export function streetPhoto(address: string | null, area: string) {
+  if (!MAPS_KEY || !address || !/^\d/.test(address)) return null;
+  const place = /new brunswick|highland park|piscataway|, nj/i.test(address) ? address : `${address}, ${area.includes('Park') ? 'Highland Park' : 'New Brunswick'}, NJ`;
+  return `https://maps.googleapis.com/maps/api/streetview?size=640x400&fov=80&source=outdoor&return_error_code=true&location=${encodeURIComponent(place)}&key=${MAPS_KEY}`;
+}
+
 export type Verdict = 'too_low' | 'good_deal' | 'fair' | 'above' | 'overpriced';
 export const VERDICTS: Record<Verdict, { label: string; short: string; note: string }> = {
   too_low: { label: 'Suspiciously low', short: 'Too low', note: 'Far below similar places. Common in scams: see it in person before paying anything.' },
@@ -101,7 +109,7 @@ export function toRow(entry: CatalogEntry, pool: ImportedListing[], now: Date): 
     price: row.price_monthly, priceMax: row.price_max != null && row.price_monthly != null && row.price_max > row.price_monthly ? row.price_max : null,
     basisLabel: basis.includes('room') ? 'room' : 'month', perBed: row.price_per_bed, beds: row.bedrooms, baths: row.bathrooms ?? null,
     sqft: row.square_feet ?? null, tier: row.source_tier ?? 4, sourceName: row.source_name, sourceUrl: sourceLink(row.source_url),
-    checked: row.checked_on, image: null, furnished: row.furnished === true,
+    checked: row.checked_on, image: streetPhoto(row.address, row.area || ''), furnished: row.furnished === true,
     restricted: row.income_restricted === true || row.eligibility_restricted === true, at,
     campus: campus && { short: campus.short, minutes: campus.minutes },
     check: priceable ? check(pool, key, { price: row.price_monthly!, basis: row.price_basis as 'per_room' | 'per_unit', bedrooms: row.bedrooms, area: row.area || '' }, now) : null,

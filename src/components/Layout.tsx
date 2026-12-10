@@ -48,8 +48,8 @@ export function Layout() {
   }
 
   const nav = [
-    { to: '/', label: 'Listings', icon: LayoutList, end: true, active: onBrowse && view !== 'map' },
-    { to: '/?view=map', label: 'Map', icon: MapIcon, active: onBrowse && view === 'map' },
+    { to: '/', label: 'Map search', icon: MapIcon, end: true, active: onBrowse && view !== 'list' && view !== 'grid' },
+    { to: '/?view=list', label: 'Properties', icon: LayoutList, active: onBrowse && (view === 'list' || view === 'grid') },
     { to: '/check', label: 'Check a price', icon: Calculator },
     { to: '/saved', label: 'Saved', icon: Heart, count: user && saved.length ? saved.length : 0 },
     { to: '/my-listings', label: 'My listings', icon: Store },
@@ -57,23 +57,17 @@ export function Layout() {
     { to: '/sources', label: 'Trust tiers', icon: ShieldCheck },
   ];
 
-  return <div className={`app-shell${drawer ? ' drawer-open' : ''}`}>
+  return <div className={`app-shell${drawer ? ' drawer-open' : ''}${onBrowse ? ' is-browse' : ''}`}>
     <a className="skip-link" href="#main-content">Skip to content</a>
     <aside className="sidebar" aria-label="Sidebar">
       <div className="sidebar-top"><Brand /><button className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setDrawer(false)}><X size={18} /></button></div>
       <nav className="side-nav" aria-label="Main navigation">
-        <p className="side-label">Find</p>
         {nav.slice(0, 3).map(item => <NavLink key={item.label} to={item.to} end={item.end} className={() => item.active ?? pathname === item.to ? 'active' : ''}><item.icon size={17} strokeWidth={1.8} />{item.label}</NavLink>)}
-        <p className="side-label">You</p>
         {nav.slice(3, 5).map(item => <NavLink key={item.label} to={item.to}><item.icon size={17} strokeWidth={1.8} />{item.label}{item.count ? <span className="nav-count">{item.count}</span> : null}</NavLink>)}
-        <p className="side-label">Explore</p>
+        <span className="side-rule" />
         {nav.slice(5).map(item => <NavLink key={item.label} to={item.to}><item.icon size={17} strokeWidth={1.8} />{item.label}</NavLink>)}
       </nav>
-      <div className="sidebar-card">
-        <p><ShieldCheck size={15} /> Every price is checked against Tier 1–3 sources.</p>
-        <Link to="/sources">How tiers work <ArrowUpRight size={13} /></Link>
-      </div>
-      <div className="sidebar-foot">{isDemo && <span className="demo-pill">Demo data</span>}<span>Rutgers–New Brunswick</span></div>
+      <div className="sidebar-foot"><Link to="/sources"><ShieldCheck size={16} />How we rate sources</Link>{isDemo && <span className="demo-pill">Demo data</span>}</div>
     </aside>
     <div className="scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
 
@@ -94,7 +88,7 @@ export function Layout() {
         </div>
       </header>
       <main id="main-content" tabIndex={-1}><Outlet context={catalog} /></main>
-      <footer className="site-footer"><span>© {new Date().getFullYear()} RentCheck · Housing near Rutgers–New Brunswick</span><span><Link to="/sources">Listing sources</Link>{isDemo && <span className="demo-pill">Demo</span>}</span></footer>
+      {!onBrowse && <footer className="site-footer"><span>© {new Date().getFullYear()} RentCheck · Housing near Rutgers–New Brunswick</span><span><Link to="/sources">Listing sources</Link>{isDemo && <span className="demo-pill">Demo</span>}</span></footer>}
     </div>
     {notice && <div className={`toast ${notice.error ? 'error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.error ? <X size={18} /> : <Check size={18} />}{notice.text}</div>}
     <AskRentCheck listings={searchable} accountId={user?.id ?? null} listingsStatus={loading || catalog.loading ? 'loading' : loadError || catalog.error ? 'error' : 'ready'} visible={onBrowse} account={alertAccount(user)} onSignIn={() => { setAuthForAlert(true); setAuthOpen(true); }}

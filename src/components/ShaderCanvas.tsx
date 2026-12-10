@@ -17,15 +17,14 @@ void main(){
   float tt=t*.035;
   vec2 q=vec2(fbm(p+tt),fbm(p+vec2(5.2,1.3)-tt));
   float e=fbm(p+2.2*q+vec2(tt*.6,-tt*.4));
-  float lines=abs(fract(e*11.)-.5)/fwidth(e*11.);
-  float l=1.-min(lines,1.);
-  float major=1.-min(abs(fract(e*2.75)-.5)/fwidth(e*2.75),1.);
+  float l=smoothstep(.40,.48,abs(fract(e*11.)-.5));
+  float major=smoothstep(.45,.495,abs(fract(e*2.75)-.5));
   vec3 col=mix(a,b,smoothstep(.15,.95,e));
-  col+=c*pow(smoothstep(.45,.9,e),2.)*.55;
-  col=mix(col,col+vec3(.55),l*.16+major*.22);
+  col=mix(col,c,pow(smoothstep(.55,.95,e),2.)*.12);
+  col=mix(col,c*.78,l*.35+major*.6);
   float g=h(gl_FragCoord.xy+t)*.035;
   float v=smoothstep(1.25,.25,length(uv-vec2(.72,.35)));
-  gl_FragColor=vec4(col*(.72+.38*v)+g,1.);
+  gl_FragColor=vec4(col*(.86+.22*v)+g,1.);
 }`;
 
 const hex = (value: string) => {
@@ -39,10 +38,9 @@ export function ShaderCanvas({ className = '', base = '#0e1210', mid = '#1d2a33'
     const element = canvas.current;
     const gl = element?.getContext('webgl', { antialias: false, premultipliedAlpha: false });
     if (!element || !gl) return;
-    gl.getExtension('OES_standard_derivatives');
     const compile = (type: number, source: string) => {
       const shader = gl.createShader(type)!;
-      gl.shaderSource(shader, type === gl.FRAGMENT_SHADER ? `#extension GL_OES_standard_derivatives : enable\n${source}` : source);
+      gl.shaderSource(shader, source);
       gl.compileShader(shader);
       return shader;
     };
@@ -72,10 +70,11 @@ export function ShaderCanvas({ className = '', base = '#0e1210', mid = '#1d2a33'
     const draw = (now: number) => {
       gl.uniform1f(u('t'), (now - start) / 1000);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      element.dataset.ready = 'true';
       if (!still && visible) frame = requestAnimationFrame(draw);
     };
     resize();
-    element.dataset.ready = 'true';
+    
     const observer = new ResizeObserver(() => { resize(); if (still || !visible) draw(performance.now()); });
     observer.observe(element);
     const io = new IntersectionObserver(([entry]) => {

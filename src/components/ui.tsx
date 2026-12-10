@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { TIERS } from '../lib/sources';
 import { VERDICTS } from '../lib/market';
 import type { Check, Row } from '../lib/market';
@@ -50,8 +51,16 @@ export function DataCover({ row, large = false }: { row: Row; large?: boolean })
   </div>;
 }
 
+/** The listing photo; Street View for imported listings when a Maps key is set; a designed cover otherwise. */
+export function Photo({ row, className = '', large = false }: { row: Row; className?: string; large?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  if (row.image && !failed) return <img className={`photo ${className}`} src={row.image} alt="" loading="lazy" onError={() => setFailed(true)} />;
+  return <span className={`photo ${className}`}><DataCover row={row} large={large} /></span>;
+}
+
 export function Thumb({ row }: { row: Row }) {
-  if (row.image) return <img className="thumb" src={row.image} alt="" loading="lazy" />;
+  const [failed, setFailed] = useState(false);
+  if (row.image && !failed) return <img className="thumb" src={row.image} alt="" loading="lazy" onError={() => setFailed(true)} />;
   const match = row.address.match(/^(\d+)/);
   return <span className={`thumb thumb-data t${row.tier}`} aria-hidden="true">{match ? match[1] : row.area.slice(0, 2).toUpperCase()}</span>;
 }

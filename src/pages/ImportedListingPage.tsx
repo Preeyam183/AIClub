@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ArrowLeft, ArrowUpRight, Bath, BedDouble, CalendarDays, MapPin, Scan } from 'lucide-react';
 import { Link, useLocation, useOutletContext, useParams } from 'react-router-dom';
 import { EmptyState } from '../components/Layout';
@@ -7,8 +8,8 @@ import { bedroomLabel, dateLabel } from '../lib/listings';
 import type { useCatalog } from '../lib/useCatalog';
 import { comparisonDate, toRow } from '../lib/market';
 import { isDemo } from '../lib/supabase';
-import { ComparablesSection, LocationSection, TrustSection, VerdictPanel } from '../components/DetailParts';
-import { DataCover, TierBadge, VerdictChip } from '../components/ui';
+import { ComparablesSection, LocationSection, ShaderCover, TrustSection, VerdictPanel } from '../components/DetailParts';
+import { TierBadge, VerdictChip } from '../components/ui';
 
 export function ImportedListingPage({ legacySourceId }: { legacySourceId?: string }) {
   const params = useParams();
@@ -45,7 +46,7 @@ function ImportedListingDetails({ listing, pool }: { listing: ImportedListing; p
       <div className="lead-chips"><TierBadge tier={row.tier} long /><VerdictChip check={row.check} /></div>
     </header>
     <div className="detail-hero">
-      <div className="detail-photo cover"><DataCover row={row} large /></div>
+      <div className="detail-photo cover">{row.image ? <StreetPhoto row={row} /> : <ShaderCover row={row} />}</div>
       <VerdictPanel row={row} checkHref={importedPriceCheckPath(listing)} />
     </div>
     <div className="detail-columns imported-detail-columns">
@@ -84,4 +85,9 @@ function ImportedListingDetails({ listing, pool }: { listing: ImportedListing; p
       </aside>
     </div>
   </>;
+}
+
+function StreetPhoto({ row }: { row: ReturnType<typeof toRow> }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? <ShaderCover row={row} /> : <img src={row.image!} alt={`Street view near ${row.address}`} onError={() => setFailed(true)} />;
 }

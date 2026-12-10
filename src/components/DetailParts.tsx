@@ -10,25 +10,30 @@ import { ShaderCanvas } from './ShaderCanvas';
 import { LazyMap } from './LazyMap';
 import { PriceBar, Rent, TierBadge } from './ui';
 
-const GLOW: Record<string, string> = { too_low: '#8b5cf6', good_deal: '#16a34a', fair: '#3b82f6', above: '#f59e0b', overpriced: '#e0263f' };
 
 export function VerdictPanel({ row, checkHref }: { row: Row; checkHref: string }) {
   const check = row.check;
-  return <section className="verdict-panel" aria-label="Is the price fair?">
-    <ShaderCanvas className="verdict-shader" glow={check ? GLOW[check.verdict] : '#5f7088'} mid="#17222b" seed={row.key.length} />
-    <div className="verdict-inner">
-      <p className="verdict-kicker">Market check</p>
-      <div className="verdict-rent"><Rent row={row} size="lg" />{row.perBed != null && <span>{money(row.perBed)} per bed</span>}</div>
-      {check ? <>
-        <h2 className={`verdict-title ${check.verdict}`}>{VERDICTS[check.verdict].label}{check.verdict !== 'fair' && <small>{Math.abs(Math.round((check.ratio - 1) * 100))}% {check.ratio < 1 ? 'below' : 'above'} typical</small>}</h2>
-        <p className="verdict-note">{check.verdict === 'too_low' && <TriangleAlert size={15} />}{VERDICTS[check.verdict].note}</p>
-        <PriceBar check={check} />
-        <div className="verdict-scale"><span>{money(check.estimate.low)}</span><span>typical {money(check.estimate.median)}</span><span>{money(check.estimate.high)}</span></div>
-        <p className="verdict-basis">{check.estimate.matchedOn} · {check.estimate.count} comparable listings from Tier 1–3 sources</p>
-      </> : <p className="verdict-note">Not enough comparable listings to rate this price yet{row.beds == null ? ' (the bedroom count isn’t listed)' : ''}.</p>}
-      <Link className="button light small" to={checkHref}>Check this price <ArrowUpRight size={14} /></Link>
-    </div>
+  return <section className={`verdict-card ${check?.verdict ?? 'none'}`} aria-label="Is the price fair?">
+    <p className="verdict-kicker">Market check</p>
+    <div className="verdict-rent"><Rent row={row} size="lg" />{row.perBed != null && <span>{money(row.perBed)} per bed</span>}</div>
+    {check ? <>
+      <h2 className={`verdict-title ${check.verdict}`}>{VERDICTS[check.verdict].label}{check.verdict !== 'fair' && <small>{Math.abs(Math.round((check.ratio - 1) * 100))}% {check.ratio < 1 ? 'below' : 'above'} typical</small>}</h2>
+      <p className="verdict-note">{check.verdict === 'too_low' && <TriangleAlert size={15} />}{VERDICTS[check.verdict].note}</p>
+      <PriceBar check={check} />
+      <div className="verdict-scale"><span>{money(check.estimate.low)}</span><span>typical {money(check.estimate.median)}</span><span>{money(check.estimate.high)}</span></div>
+      <p className="verdict-basis">{check.estimate.matchedOn} · {check.estimate.count} comparable listings from Tier 1–3 sources</p>
+    </> : <p className="verdict-note">Not enough comparable listings to rate this price yet{row.beds == null ? ' (the bedroom count isn’t listed)' : ''}.</p>}
+    <Link className="button outline small" to={checkHref}>Check this price <ArrowUpRight size={14} /></Link>
   </section>;
+}
+
+/** Hero for listings without photos: an animated contour shader with the address over it. */
+export function ShaderCover({ row }: { row: Row }) {
+  const match = row.address.match(/^(\d+[A-Za-z-]*)\s+(.+)$/);
+  return <div className="shader-cover">
+    <ShaderCanvas base="#ebe6dc" mid="#dde3e8" glow="#8fa3cf" seed={row.key.length % 7} />
+    <div className="shader-cover-text"><span className="data-cover-num">{match ? match[1] : ''}</span><span className="data-cover-street">{match ? match[2] : row.address}</span><span className="data-cover-meta">{row.area}{row.campus ? ` · ${row.campus.minutes} min to ${row.campus.short}` : ''}</span></div>
+  </div>;
 }
 
 export function TrustSection({ row }: { row: Row }) {
