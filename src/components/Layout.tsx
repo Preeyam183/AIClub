@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Bell, Box, Calculator, Check, ChevronDown, Heart, House, LayoutDashboard, LayoutList, LogOut, Map as MapIcon, Menu, Plus, Search, ShieldCheck, Store, Video, X } from 'lucide-react';
@@ -91,7 +91,7 @@ export function Layout() {
             : <button className="button ghost sign-in" onClick={() => setAuthOpen(true)}>Log in</button>}
         </div>
       </header>
-      <main id="main-content" tabIndex={-1}><Outlet context={catalog} /></main>
+      <main id="main-content" tabIndex={-1}><Suspense fallback={<div className="page-loading" aria-busy="true"><span /><span /><span /></div>}><Outlet context={catalog} /></Suspense></main>
       {!onBrowse && <footer className="site-footer"><span>© {new Date().getFullYear()} RentCheck · Housing near Rutgers–New Brunswick</span><span><Link to="/sources">Listing sources</Link>{isDemo && <span className="demo-pill">Demo</span>}</span></footer>}
     </div>
     {notice && <div className={`toast ${notice.error ? 'error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.error ? <X size={18} /> : <Check size={18} />}{notice.text}</div>}

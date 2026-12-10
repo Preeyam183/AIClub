@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Orbit, Video } from 'lucide-react';
-import { loadPanoTour, PanoTour } from './PanoTour';
+import { loadPanoTour } from '../lib/panoData';
 import { loadStudioTour } from '../lib/panoStore';
-import type { PanoTourData } from './PanoTour';
+import type { PanoTourData } from '../lib/panoData';
+
+const PanoTour = lazy(() => import('./PanoTour').then(module => ({ default: module.PanoTour })));
 
 /** Shows the listing's 360° photo tour when public/tours/360/<id>/tour.json exists. */
 export function PanoSection({ tourId, heading = '360° tour' }: { tourId: string; heading?: string }) {
@@ -17,6 +19,6 @@ export function PanoSection({ tourId, heading = '360° tour' }: { tourId: string
   if (!tour) return <div className="pano-cta"><Video size={16} /> No 360° tour yet. <Link to={`/tour-studio?listing=${encodeURIComponent(tourId)}`}>Make one from phone videos</Link></div>;
   return <section className="panel pano-section" aria-label={heading}>
     <header><h2><Orbit size={18} /> {heading}</h2><span className="muted-small">{tour.rooms.length} rooms · <Link to={`/tour-studio?listing=${encodeURIComponent(tourId)}`}>Edit in Tour studio</Link></span></header>
-    <PanoTour tour={tour} />
+    <Suspense fallback={<div className="pano pano-wait" aria-hidden="true" />}><PanoTour tour={tour} /></Suspense>
   </section>;
 }

@@ -1,4 +1,4 @@
-import type { PanoTourData } from '../components/PanoTour';
+import type { PanoTourData } from './panoData';
 
 /** Tours made in the Tour studio, saved in this browser (IndexedDB) by listing id. */
 const DB = 'rentcheck-tours', STORE = 'tours';

@@ -1,7 +1,7 @@
 /* RentCheck redesign: a data-first workspace. Loaded after styles.css and unified.css. */
 :root {
   --bg: #f6f7f9; --surface: #fff; --raised: #fbfcfc; --blue: #2f5be8; --blue-ink: #1f45c9; --blue-soft: #eaf0ff;
-  --ink: #0e1210; --ink-2: #2b3330; --slate: #5f7088; --mute: #8a949c;
+  --ink: #0e1210; --ink-2: #2b3330; --slate: #56657b; --mute: #687280;
   --line: #e4e8e6; --line-2: #eef1ef;
   --accent: #2f5be8; --accent-ink: #1f45c9; --accent-soft: #eaf0ff; --brand: #d21f3c;
   --good: #15803d; --fair: #2f6fdb; --high: #c2780a; --over: #d21f3c; --low: #7c3aed;
@@ -806,3 +806,25 @@ label.map-chip { padding: 0 12px; }
 .contact-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .contact-template summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 8px; }
 .contact-template pre { white-space: pre-wrap; font: 13px/1.6 var(--sans); color: var(--ink-2); background: var(--raised); border: 1px solid var(--line-2); border-radius: 10px; padding: 12px 14px; margin: 0 0 8px; }
+.page-loading { display: grid; gap: 12px; max-width: 1360px; margin: 0 auto; padding: 28px; } .page-loading span { height: 90px; border-radius: 14px; background: linear-gradient(90deg, var(--line-2), #f8f9f8, var(--line-2)); background-size: 200% 100%; animation: shimmer 1.4s infinite; }
+.pano-wait { background: #1c2128; }
+/* Layout fixes from the page sweep */
+.is-browse main > * { min-width: 0; max-width: 100%; }
+.properties-page { box-sizing: border-box; width: 100%; }
+.table-wrap { max-width: 100%; }
+.studio-grid > * { min-width: 0; }
+@media (max-width: 640px) { .studio-fields { grid-template-columns: 1fr 1fr; } .properties-page { padding: 16px 12px 32px; } .toolbar .view-toggle { margin-left: auto; } }
+.pager { flex-wrap: wrap; }
+.pager div { flex-wrap: wrap; max-width: 100%; }
+@media (max-width: 640px) { .pager div button:not([aria-current]):not([aria-label]) { display: none; } .pager .gap { display: none; } }
+.table-wrap { position: relative; }
+/* Contrast: chip numbers at full opacity, slightly deeper chip text */
+.verdict-chip b { opacity: 1; }
+.verdict-chip.good_deal { color: #13703a; } .verdict-chip.fair { color: #1f4fa0; } .verdict-chip.above { color: #8a5204; } .verdict-chip.overpriced { color: #9c1a2c; } .verdict-chip.too_low { color: #5a1fb8; }
+.status-pill.good_deal { color: #256b42; } .status-pill.above { color: #8f5708; } .status-pill.fair { color: #2448c4; }
+.verdict-card .verdict-rent .rent small { color: var(--mute); }
+.assistant-heading p, .assistant-note, .assistant-empty { color: var(--slate) !important; }
+.sources-page p, .sources-page td, .sources-page small, .sources-page .tier-head p, .sources-page .muted { color: var(--ink-2) !important; }
+.sources-page .tier-count { color: #2c5a37 !important; }
+.sources-page .eyebrow, .sources-page th { color: var(--slate) !important; }
+.trust-ladder .step { color: var(--slate); }

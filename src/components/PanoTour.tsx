@@ -8,22 +8,9 @@ import { ArrowUp, Expand, Pause, Play, Shrink } from 'lucide-react';
  * the next room. A tour is a folder in public/tours/360/<id>/ with equirectangular images (2:1) and a
  * tour.json (see scripts/make-360-tour.mjs). `u` is a horizontal position in the image from 0 to 1.
  */
-export type PanoLink = { to: string; u: number; v?: number };
-export type PanoRoom = { id: string; label: string; image: string; width?: number; length?: number; startU?: number; vfov?: number; links: PanoLink[] };
-export type PanoTourData = { id: string; title: string; source?: string; rooms: PanoRoom[] };
-
-const base = (id: string) => `${import.meta.env.BASE_URL}tours/360/${encodeURIComponent(id)}/`;
-/** Room images can be files in the tour folder or full URLs (data:, blob:, https:) for tours made in the studio. */
-export const imageUrl = (tourId: string, image: string) => /^(data:|blob:|https?:)/.test(image) ? image : `${base(tourId)}${image}`;
-
-export async function loadPanoTour(id: string, signal?: AbortSignal): Promise<PanoTourData | null> {
-  try {
-    const response = await fetch(`${base(id)}tour.json`, { signal });
-    if (!response.ok || !(response.headers.get('content-type') ?? '').includes('json')) return null;
-    const data = await response.json() as PanoTourData;
-    return Array.isArray(data.rooms) && data.rooms.length ? data : null;
-  } catch { return null; }
-}
+import { imageUrl } from '../lib/panoData';
+import type { PanoLink, PanoRoom, PanoTourData } from '../lib/panoData';
+export type { PanoLink, PanoRoom, PanoTourData } from '../lib/panoData';
 
 /** Point on the inside of the sphere for image position (u, v), matching three's sphere UVs flipped inside out. */
 function pointFor(u: number, v: number, radius = 1) {
