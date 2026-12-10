@@ -15,6 +15,7 @@ import type { useCatalog } from '../lib/useCatalog';
 import { comparisonDate, toRow } from '../lib/market';
 import { ComparablesSection, LocationSection, TrustSection, VerdictPanel } from '../components/DetailParts';
 import { TierBadge, VerdictChip } from '../components/ui';
+import { PanoSection } from '../components/PanoSection';
 
 export function ListingPage() {
   const { id } = useParams();
@@ -58,6 +59,7 @@ function LandlordListingPage({ id }: { id: string | undefined }) {
       <div className="detail-photo"><img src={photos[photoIndex] || photos[0]} alt={listing.images.length ? `${listing.title}, photo ${photoIndex + 1}` : 'Apartment interior placeholder; the owner has not added photos'} />{photos.length > 1 && <><button aria-label="Previous photo" className="photo-arrow prev" onClick={() => setPhotoIndex((photoIndex - 1 + photos.length) % photos.length)}><ChevronLeft /></button><button aria-label="Next photo" className="photo-arrow next" onClick={() => setPhotoIndex((photoIndex + 1) % photos.length)}><ChevronRight /></button><span className="photo-count">{photoIndex + 1} / {photos.length}</span></>}{!listing.images.length && <span className="photo-count">Example image · photos coming soon</span>}</div>
       <VerdictPanel row={row} checkHref={`/check?${priceCheck}`} />
     </div>
+    <PanoSection key={`pano-${listing.id}`} tourId={listing.id} />
     <ListingTour key={listing.id} listing={listing} demo={isDemo}
       tours={tourEnabled && listing.status === 'published' && (isDemo ? sampleListingIds.has(listing.id) : connectedTours)} />
     <div className="detail-columns"><div className="detail-main">

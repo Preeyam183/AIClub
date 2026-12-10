@@ -1,0 +1,20 @@
+import { useEffect, useState } from 'react';
+import { Orbit } from 'lucide-react';
+import { loadPanoTour, PanoTour } from './PanoTour';
+import type { PanoTourData } from './PanoTour';
+
+/** Shows the listing's 360° photo tour when public/tours/360/<id>/tour.json exists. */
+export function PanoSection({ tourId, heading = '360° tour' }: { tourId: string; heading?: string }) {
+  const [tour, setTour] = useState<PanoTourData | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setTour(null);
+    void loadPanoTour(tourId, controller.signal).then(data => { if (!controller.signal.aborted) setTour(data); });
+    return () => controller.abort();
+  }, [tourId]);
+  if (!tour) return null;
+  return <section className="panel pano-section" aria-label={heading}>
+    <header><h2><Orbit size={18} /> {heading}</h2><span className="muted-small">{tour.rooms.length} rooms · stand in each room and look around</span></header>
+    <PanoTour tour={tour} />
+  </section>;
+}

@@ -742,3 +742,29 @@ label.map-chip { padding: 0 12px; }
 .activity p { margin: 4px 0 0; color: var(--ink-2); }
 @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, 1fr); } .admin-grid { grid-template-columns: 1fr; } .review-item { flex-wrap: wrap; } }
 .kpi:disabled { opacity: 1; }
+
+/* 360° tour */
+.pano-section { margin-bottom: 14px; }
+.pano { position: relative; height: min(68vh, 620px); min-height: 360px; border-radius: 12px; overflow: hidden; background: #1c2128; user-select: none; }
+.pano.is-full { position: fixed; inset: 0; z-index: 80; height: 100dvh; border-radius: 0; }
+.pano-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; outline: none; touch-action: none; }
+.pano-canvas:active { cursor: grabbing; }
+.pano-canvas:focus-visible { box-shadow: inset 0 0 0 3px var(--blue); }
+.pano-loading { position: absolute; inset: 0; background: #1c212866; backdrop-filter: blur(6px); animation: pop .2s; }
+.pano-message { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 14px; }
+.pano-hotspot { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; background: none; cursor: pointer; transition: opacity .2s; }
+.pano-arrow { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; color: #1c2128; background: #ffffffe6; box-shadow: 0 6px 18px -4px #0008, 0 0 0 6px #ffffff40; transform: perspective(200px) rotateX(48deg); transition: transform .15s, background .15s; }
+.pano-hotspot:hover .pano-arrow { background: var(--blue); color: #fff; transform: perspective(200px) rotateX(40deg) scale(1.1); }
+.pano-hotspot-label { padding: 4px 9px; border-radius: 7px; background: #1c2128d9; color: #fff; font: 600 12px/1.2 var(--sans); white-space: nowrap; backdrop-filter: blur(6px); }
+.pano-top { position: absolute; left: 14px; right: 14px; top: 14px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; }
+.pano-room { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 10px; background: #1c2128cc; color: #fff; backdrop-filter: blur(8px); }
+.pano-room strong { font-size: 15px; font-weight: 650; }
+.pano-room small { font-size: 12px; color: #c9d1d9; font-variant-numeric: tabular-nums; }
+.pano-tools { display: flex; gap: 6px; pointer-events: auto; }
+.pano-tools button { width: 34px; height: 34px; border: 0; border-radius: 9px; display: grid; place-items: center; background: #ffffffe6; color: #1c2128; cursor: pointer; }
+.pano-rooms { position: absolute; left: 14px; right: 14px; bottom: 34px; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.pano-rooms button { flex: none; position: relative; width: 112px; height: 64px; border-radius: 10px; border: 2px solid #ffffff59; background-size: 300% 100%; background-position: 50% 55%; cursor: pointer; overflow: hidden; box-shadow: 0 6px 16px -6px #0009; }
+.pano-rooms button span { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 7px 5px; background: linear-gradient(transparent, #000a); color: #fff; font: 600 11.5px/1 var(--sans); text-align: left; }
+.pano-rooms button[aria-selected='true'] { border-color: #fff; box-shadow: 0 0 0 2px var(--blue), 0 6px 16px -6px #0009; }
+.pano-hint { position: absolute; left: 0; right: 0; bottom: 8px; margin: 0; text-align: center; font-size: 11.5px; color: #ffffffb3; text-shadow: 0 1px 2px #0008; pointer-events: none; }
+@media (max-width: 640px) { .pano { height: 56vh; } .pano-rooms button { width: 92px; height: 54px; } }

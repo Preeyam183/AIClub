@@ -1,0 +1,107 @@
+{
+ "id": "garden-flat",
+ "title": "29 Hamilton Street",
+ "source": "Rendered from the sample 3D model",
+ "rooms": [
+  {
+   "id": "living-room",
+   "label": "Living room",
+   "image": "living-room.jpg",
+   "width": 4.8,
+   "length": 4.2,
+   "startU": 0.9792,
+   "links": [
+    {
+     "to": "bedroom",
+     "u": 0.9792,
+     "distance": 3.8
+    },
+    {
+     "to": "kitchen",
+     "u": 0.25,
+     "distance": 3.9
+    },
+    {
+     "to": "bathroom",
+     "u": 0.1124,
+     "distance": 4.0
+    }
+   ]
+  },
+  {
+   "id": "kitchen",
+   "label": "Kitchen",
+   "image": "kitchen.jpg",
+   "width": 3,
+   "length": 4.2,
+   "startU": 0.9359,
+   "links": [
+    {
+     "to": "bathroom",
+     "u": 0.9359,
+     "distance": 3.3
+    },
+    {
+     "to": "living-room",
+     "u": 0.75,
+     "distance": 3.9
+    },
+    {
+     "to": "bedroom",
+     "u": 0.8634,
+     "distance": 5.8
+    }
+   ]
+  },
+  {
+   "id": "bedroom",
+   "label": "Bedroom",
+   "image": "bedroom.jpg",
+   "width": 3.8,
+   "length": 3.4,
+   "startU": 0.2878,
+   "links": [
+    {
+     "to": "bathroom",
+     "u": 0.2878,
+     "distance": 3.2
+    },
+    {
+     "to": "living-room",
+     "u": 0.4792,
+     "distance": 3.8
+    },
+    {
+     "to": "kitchen",
+     "u": 0.3634,
+     "distance": 5.8
+    }
+   ]
+  },
+  {
+   "id": "bathroom",
+   "label": "Bathroom",
+   "image": "bathroom.jpg",
+   "width": 2.4,
+   "length": 1.9,
+   "startU": 0.7878,
+   "links": [
+    {
+     "to": "bedroom",
+     "u": 0.7878,
+     "distance": 3.2
+    },
+    {
+     "to": "kitchen",
+     "u": 0.4359,
+     "distance": 3.3
+    },
+    {
+     "to": "living-room",
+     "u": 0.6124,
+     "distance": 4.0
+    }
+   ]
+  }
+ ]
+}
