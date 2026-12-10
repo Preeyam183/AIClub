@@ -182,7 +182,13 @@ describe('page rendering', () => {
   });
   it('shows a signed-in user the post form and their saved places', () => {
     signIn();
-    expect(render('/listings/new')).toContain('Publish your place');
+    const form = render('/listings/new');
+    expect(form).toContain('Publish your place');
+    const photoInputs = (form.match(/<input\b[^>]*>/g) ?? [])
+      .filter((input) => input.includes('type="file"'));
+    expect(photoInputs).toHaveLength(2);
+    expect(photoInputs[0]).toContain('capture="environment"');
+    expect(photoInputs[1]).toContain('multiple=""');
     localStorage.setItem('rentcheck-saved-v1', JSON.stringify(['maple-loft']));
     const html = render('/saved');
     expect(html).toContain(demoListings[0].title);
