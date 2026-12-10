@@ -15,6 +15,7 @@ import { ListingFormPage } from './pages/ListingFormPage';
 import { MyListingsPage } from './pages/MyListingsPage';
 import './styles.css';
 import './unified.css';
+import './theme.css';
 
 function ScrollToTop() {
   const { pathname } = useLocation();

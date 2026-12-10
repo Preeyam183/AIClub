@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { ArrowUpRight, Check, Heart, House, LogOut, Plus, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { ArrowUpRight, Bell, Box, Calculator, Check, ChevronDown, Heart, House, LayoutList, LogOut, Map as MapIcon, Menu, Plus, Search, ShieldCheck, Store, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isDemo } from '../lib/supabase';
 import { importedSearchListings } from '../lib/catalog';
@@ -8,33 +9,167 @@ import { useCatalog } from '../lib/useCatalog';
 import { AuthModal } from './AuthModal';
 import { AskRentCheck } from './AskRentCheck';
 import { alertAccount, alertThreshold, bindAlertDraft, browserStorage } from '../lib/priceAlerts';
+import { dateLabel, money } from '../lib/listings';
+
+function Brand() {
+  return <Link className="brand" to="/" aria-label="RentCheck home">
+    <span className="brand-mark" aria-hidden="true"><House size={17} strokeWidth={2} /><Check size={9} className="brand-check" strokeWidth={3.5} /></span>
+    <span className="brand-word">rentcheck<span className="brand-dot">.</span></span>
+  </Link>;
+}
 
 export function Layout() {
   const { user, saved, signOut, authOpen, setAuthOpen, notice, listings, loading, loadError, saveAlert } = useApp();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   const onBrowse = pathname === '/';
-  const catalog = useCatalog(onBrowse || pathname.startsWith('/listings/imported/') || pathname.startsWith('/listings/nb-'));
+  const catalog = useCatalog(onBrowse || pathname.startsWith('/listings/imported/') || pathname.startsWith('/listings/nb-') || pathname.startsWith('/listings/'));
   const searchable = useMemo(() => [...listings, ...importedSearchListings(catalog.rows)], [listings, catalog.rows]);
-  // Whether the open sign-in dialog came from an alert's Sign in button. Only then is the waiting alert
-  // draft tied to the email the link goes to; any other sign-in can't pick the draft up.
   const [authForAlert, setAuthForAlert] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [query, setQuery] = useState(() => new URLSearchParams(search).get('query') ?? '');
+  const searchBox = useRef<HTMLInputElement>(null);
   useEffect(() => { if (!authOpen) setAuthForAlert(false); }, [authOpen]);
-  return <>
+  useEffect(() => { setDrawer(false); }, [pathname]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); searchBox.current?.focus(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const view = new URLSearchParams(search).get('view');
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const params = new URLSearchParams(onBrowse ? search : '');
+    if (query.trim()) params.set('query', query.trim()); else params.delete('query');
+    navigate(`/?${params}`);
+  }
+
+  const nav = [
+    { to: '/', label: 'Listings', icon: LayoutList, end: true, active: onBrowse && view !== 'map' },
+    { to: '/?view=map', label: 'Map', icon: MapIcon, active: onBrowse && view === 'map' },
+    { to: '/check', label: 'Check a price', icon: Calculator },
+    { to: '/saved', label: 'Saved', icon: Heart, count: user && saved.length ? saved.length : 0 },
+    { to: '/my-listings', label: 'My listings', icon: Store },
+    { to: '/sample-tour', label: '3D tour', icon: Box },
+    { to: '/sources', label: 'Trust tiers', icon: ShieldCheck },
+  ];
+
+  return <div className={`app-shell${drawer ? ' drawer-open' : ''}`}>
     <a className="skip-link" href="#main-content">Skip to content</a>
-    <header className="site-header"><div className="header-inner">
-      <Link className="brand" to="/" aria-label="RentCheck home"><span className="brand-icon"><House size={21} strokeWidth={1.8} /><Check size={11} className="brand-check" strokeWidth={3} /></span>rentcheck<span className="brand-dot">.</span></Link>
-      <nav className="main-nav" aria-label="Main navigation"><NavLink to="/" end>Browse</NavLink><NavLink to="/check">Check a price</NavLink><NavLink to="/saved"><Heart size={15} />Saved{user && saved.length > 0 && <span className="nav-count">{saved.length}</span>}</NavLink><NavLink to="/my-listings">My listings</NavLink></nav>
-      <div className="header-actions">{user ? <button className="sign-in" onClick={() => void signOut()} title={`Sign out ${user.email}`}><LogOut size={16} /><span>Sign out</span></button> : <button className="sign-in" onClick={() => setAuthOpen(true)}>Log in</button>}<Link className="button primary header-post" to="/listings/new"><Plus size={16} /><span>List a place</span></Link></div>
-    </div></header>
-    <main id="main-content" tabIndex={-1}><Outlet context={catalog} /></main>
-    <footer className="site-footer"><div><Link className="footer-brand" to="/">rentcheck.</Link><p>Housing near Rutgers–New Brunswick</p></div><div className="footer-right"><Link to="/sources">Listing sources</Link><span>© {new Date().getFullYear()} RentCheck{isDemo && <span className="demo-pill">Demo</span>}</span></div></footer>
+    <aside className="sidebar" aria-label="Sidebar">
+      <div className="sidebar-top"><Brand /><button className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setDrawer(false)}><X size={18} /></button></div>
+      <nav className="side-nav" aria-label="Main navigation">
+        <p className="side-label">Find</p>
+        {nav.slice(0, 3).map(item => <NavLink key={item.label} to={item.to} end={item.end} className={() => item.active ?? pathname === item.to ? 'active' : ''}><item.icon size={17} strokeWidth={1.8} />{item.label}</NavLink>)}
+        <p className="side-label">You</p>
+        {nav.slice(3, 5).map(item => <NavLink key={item.label} to={item.to}><item.icon size={17} strokeWidth={1.8} />{item.label}{item.count ? <span className="nav-count">{item.count}</span> : null}</NavLink>)}
+        <p className="side-label">Explore</p>
+        {nav.slice(5).map(item => <NavLink key={item.label} to={item.to}><item.icon size={17} strokeWidth={1.8} />{item.label}</NavLink>)}
+      </nav>
+      <div className="sidebar-card">
+        <p><ShieldCheck size={15} /> Every price is checked against Tier 1–3 sources.</p>
+        <Link to="/sources">How tiers work <ArrowUpRight size={13} /></Link>
+      </div>
+      <div className="sidebar-foot">{isDemo && <span className="demo-pill">Demo data</span>}<span>Rutgers–New Brunswick</span></div>
+    </aside>
+    <div className="scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
+
+    <div className="app-main">
+      <header className="topbar">
+        <button className="icon-button menu-button" aria-label="Open menu" onClick={() => setDrawer(true)}><Menu size={20} /></button>
+        <form className="command" role="search" onSubmit={submit}>
+          <Search size={16} aria-hidden="true" />
+          <input ref={searchBox} aria-label="Search listings" placeholder="Search streets, areas, campuses or sources" value={query} onChange={event => setQuery(event.target.value)} />
+          <kbd aria-hidden="true">⌘K</kbd>
+        </form>
+        <div className="topbar-actions">
+          <Link className="fab" to="/listings/new" aria-label="List a place" title="List a place"><Plus size={18} strokeWidth={2.4} /></Link>
+          <span className="topbar-rule" aria-hidden="true" />
+          <Notifications />
+          {user ? <AccountMenu email={user.email ?? 'Signed in'} onSignOut={() => void signOut()} />
+            : <button className="button ghost sign-in" onClick={() => setAuthOpen(true)}>Log in</button>}
+        </div>
+      </header>
+      <main id="main-content" tabIndex={-1}><Outlet context={catalog} /></main>
+      <footer className="site-footer"><span>© {new Date().getFullYear()} RentCheck · Housing near Rutgers–New Brunswick</span><span><Link to="/sources">Listing sources</Link>{isDemo && <span className="demo-pill">Demo</span>}</span></footer>
+    </div>
     {notice && <div className={`toast ${notice.error ? 'error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.error ? <X size={18} /> : <Check size={18} />}{notice.text}</div>}
     <AskRentCheck listings={searchable} accountId={user?.id ?? null} listingsStatus={loading || catalog.loading ? 'loading' : loadError || catalog.error ? 'error' : 'ready'} visible={onBrowse} account={alertAccount(user)} onSignIn={() => { setAuthForAlert(true); setAuthOpen(true); }}
       onSaveAlert={isDemo ? undefined : preview => saveAlert({ listingId: preview.listing.id, basis: preview.basis, threshold: alertThreshold(preview) })} />
     {authOpen && <AuthModal onLinkSent={authForAlert ? email => bindAlertDraft(browserStorage(), email) : undefined} />}
-  </>;
+  </div>;
+}
+
+function AccountMenu({ email, onSignOut }: { email: string; onSignOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  return <div className="popover-wrap">
+    <button className="account-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className="account-avatar" aria-hidden="true">{email.slice(0, 1).toUpperCase()}</span><span className="account-email">{email}</span><ChevronDown size={15} />
+    </button>
+    {open && <div className="popover account-popover" role="menu">
+      <Link role="menuitem" to="/my-listings" onClick={() => setOpen(false)}><Store size={15} />My listings</Link>
+      <Link role="menuitem" to="/saved" onClick={() => setOpen(false)}><Heart size={15} />Saved and alerts</Link>
+      <button role="menuitem" onClick={() => { setOpen(false); onSignOut(); }}><LogOut size={15} />Sign out</button>
+    </div>}
+  </div>;
+}
+
+type Note = { id: string; when: string; title: string; body: string; to: string; kind: 'inquiry' | 'alert' | 'system' };
+const SEEN_KEY = 'rentcheck-notes-seen-v1';
+
+/** Renters see their price-drop alerts; owners see new inquiries on their listings. */
+function Notifications() {
+  const { user, listings, inquiries, alerts } = useApp();
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState<string>(() => { try { return localStorage.getItem(SEEN_KEY) ?? ''; } catch { return ''; } });
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => { if (!wrap.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  const notes = useMemo<Note[]>(() => {
+    if (!user) return [];
+    const own = new Map(listings.filter(item => item.owner_id === user.id).map(item => [item.id, item]));
+    const received = inquiries.filter(item => own.has(item.listing_id)).map(item => ({
+      id: `inquiry:${item.id}`, when: item.created_at, kind: 'inquiry' as const, to: '/my-listings',
+      title: `New inquiry · ${own.get(item.listing_id)!.address || own.get(item.listing_id)!.title}`,
+      body: `${item.sender_email}: “${item.message.slice(0, 90)}${item.message.length > 90 ? '…' : ''}”`,
+    }));
+    const watching = alerts.map(alert => {
+      const listing = listings.find(item => item.id === alert.listing_id);
+      return { id: `alert:${alert.id}`, when: alert.created_at, kind: 'alert' as const, to: '/saved#price-alerts',
+        title: `Watching ${listing?.address || listing?.title || 'a listing'}`,
+        body: `We’ll email you if it drops below ${money(alert.threshold)}${alert.basis === 'per_bed' ? ' per bed' : ''}.` };
+    });
+    return [...received, ...watching].sort((a, b) => b.when.localeCompare(a.when));
+  }, [user, listings, inquiries, alerts]);
+  const unread = notes.filter(note => note.when > seen).length;
+  function toggle() {
+    const next = !open;
+    setOpen(next);
+    if (next && notes[0]) { setSeen(notes[0].when); try { localStorage.setItem(SEEN_KEY, notes[0].when); } catch { /* ignore */ } }
+  }
+  return <div className="popover-wrap" ref={wrap}>
+    <button className="icon-button bell" aria-label={`Notifications${unread ? `, ${unread} new` : ''}`} aria-expanded={open} onClick={toggle}>
+      <Bell size={19} strokeWidth={1.8} />{unread > 0 && <span className="bell-count">{unread > 9 ? '9+' : unread}</span>}
+    </button>
+    {open && <div className="popover notes-popover" role="dialog" aria-label="Notifications">
+      <div className="notes-head"><strong>Notifications</strong><span>{user ? `${notes.length} total` : 'Sign in to get alerts'}</span></div>
+      {notes.length ? <ul className="notes-list">{notes.slice(0, 8).map(note => <li key={note.id}>
+        <Link to={note.to} onClick={() => setOpen(false)} className={`note ${note.kind}`}>
+          <span className="note-icon" aria-hidden="true">{note.kind === 'inquiry' ? <Store size={14} /> : <Bell size={14} />}</span>
+          <span><strong>{note.title}</strong><small>{note.body}</small><time>{dateLabel(note.when)}</time></span>
+        </Link></li>)}</ul>
+        : <div className="notes-empty"><Bell size={22} strokeWidth={1.4} /><p>{user ? 'Nothing new yet.' : 'Log in to see inquiries on your listings and price-drop alerts.'}</p><small>Save an alert from Ask RentCheck or a listing. Owners hear about new inquiries here.</small></div>}
+    </div>}
+  </div>;
 }
 
 export function EmptyState({ title, description, action, to = '/', onClick }: { title: string; description: string; action: string; to?: string; onClick?: () => void }) {
-  return <div className="empty-state"><span className="empty-icon"><House size={28} strokeWidth={1.5} /></span><h2>{title}</h2><p>{description}</p>{onClick ? <button className="button primary" onClick={onClick}>{action}<ArrowUpRight size={16} /></button> : <Link className="button primary" to={to}>{action}<ArrowUpRight size={16} /></Link>}</div>;
+  return <div className="empty-state"><span className="empty-icon"><House size={26} strokeWidth={1.5} /></span><h2>{title}</h2><p>{description}</p>{onClick ? <button className="button primary" onClick={onClick}>{action}<ArrowUpRight size={16} /></button> : <Link className="button primary" to={to}>{action}<ArrowUpRight size={16} /></Link>}</div>;
 }
