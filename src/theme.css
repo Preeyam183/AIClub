@@ -768,3 +768,30 @@ label.map-chip { padding: 0 12px; }
 .pano-rooms button[aria-selected='true'] { border-color: #fff; box-shadow: 0 0 0 2px var(--blue), 0 6px 16px -6px #0009; }
 .pano-hint { position: absolute; left: 0; right: 0; bottom: 8px; margin: 0; text-align: center; font-size: 11.5px; color: #ffffffb3; text-shadow: 0 1px 2px #0008; pointer-events: none; }
 @media (max-width: 640px) { .pano { height: 56vh; } .pano-rooms button { width: 92px; height: 54px; } }
+
+/* Tour studio */
+.studio-grid { display: grid; grid-template-columns: minmax(340px, 420px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.studio-left { display: flex; flex-direction: column; gap: 12px; }
+.studio-right { position: sticky; top: 76px; }
+.studio-tips ol { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.6; color: var(--ink-2); }
+.studio-room { display: flex; flex-direction: column; gap: 10px; }
+.studio-room.ready { border-color: #b9e0c6; }
+.studio-room-head { display: flex; align-items: center; gap: 10px; }
+.studio-index { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--blue-soft); color: var(--blue-ink); font-size: 12.5px; font-weight: 700; flex: none; }
+.studio-name { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); font: inherit; font-size: 15px; font-weight: 600; }
+.studio-thumb { height: 90px; border-radius: 10px; background-size: cover; background-position: center; box-shadow: inset 0 0 0 1px #0001; }
+.studio-drop { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; border-radius: 10px; border: 1.5px dashed #c6cfdb; background: var(--raised); font-size: 13.5px; font-weight: 500; color: var(--ink-2); cursor: pointer; }
+.studio-drop:hover { border-color: var(--blue); color: var(--blue-ink); }
+.studio-drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.studio-drop.busy { cursor: progress; }
+.studio-bar { height: 6px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
+.studio-bar i { display: block; height: 100%; background: var(--blue); transition: width .2s; }
+.studio-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.studio-arrow { grid-column: 1 / -1; }
+.studio-arrow input { padding: 0; min-height: 0; box-shadow: none; border: 0; accent-color: var(--blue); }
+.studio-empty { display: grid; place-items: center; gap: 10px; text-align: center; height: 360px; border-radius: 12px; border: 1px dashed var(--line); color: var(--slate); font-size: 13.5px; padding: 0 30px; }
+.studio-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0 8px; }
+.spin { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+.pano-cta { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; padding: 12px 16px; border-radius: 12px; border: 1px dashed var(--line); background: var(--raised); font-size: 13.5px; color: var(--slate); }
+.pano-cta a, .pano-section header a { color: var(--blue-ink); font-weight: 600; }
+@media (max-width: 1000px) { .studio-grid { grid-template-columns: 1fr; } .studio-right { position: static; } }

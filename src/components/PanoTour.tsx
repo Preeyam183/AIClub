@@ -9,10 +9,12 @@ import { ArrowUp, Expand, Pause, Play, Shrink } from 'lucide-react';
  * tour.json (see scripts/make-360-tour.mjs). `u` is a horizontal position in the image from 0 to 1.
  */
 export type PanoLink = { to: string; u: number; v?: number };
-export type PanoRoom = { id: string; label: string; image: string; width?: number; length?: number; startU?: number; links: PanoLink[] };
+export type PanoRoom = { id: string; label: string; image: string; width?: number; length?: number; startU?: number; vfov?: number; links: PanoLink[] };
 export type PanoTourData = { id: string; title: string; source?: string; rooms: PanoRoom[] };
 
 const base = (id: string) => `${import.meta.env.BASE_URL}tours/360/${encodeURIComponent(id)}/`;
+/** Room images can be files in the tour folder or full URLs (data:, blob:, https:) for tours made in the studio. */
+export const imageUrl = (tourId: string, image: string) => /^(data:|blob:|https?:)/.test(image) ? image : `${base(tourId)}${image}`;
 
 export async function loadPanoTour(id: string, signal?: AbortSignal): Promise<PanoTourData | null> {
   try {
@@ -59,7 +61,7 @@ export function PanoTour({ tour, onRoom }: { tour: PanoTourData; onRoom?: (room:
     material.side = 0;
     const loader = new TextureLoader();
     const cache = new Map<string, Texture>();
-    let lon = 0, lat = 0, fov = 75, current: PanoRoom | null = null, autoOn = true, frameId = 0, idleSince = performance.now();
+    let lon = 0, lat = 0, fov = 75, limit = 1.35, current: PanoRoom | null = null, autoOn = true, frameId = 0, idleSince = performance.now();
     const look = new Vector3();
     const project = new Vector3();
 
@@ -92,12 +94,13 @@ export function PanoTour({ tour, onRoom }: { tour: PanoTourData; onRoom?: (room:
       const apply = (texture: Texture) => {
         material.map = texture; material.needsUpdate = true;
         current = next;
-        lon = Math.PI * 2 * (next.startU ?? 0.5); lat = -0.05;
+        limit = next.vfov ? Math.max(0, (next.vfov / 2 - 20) * Math.PI / 180) : 1.35;
+        lon = Math.PI * 2 * (next.startU ?? 0.5); lat = 0; fov = next.vfov ? Math.min(75, Math.max(45, next.vfov + 8)) : 75;
         setLoading(false); render();
       };
       const cached = cache.get(next.image);
       if (cached) { apply(cached); return; }
-      loader.load(`${base(tour.id)}${next.image}`, texture => {
+      loader.load(imageUrl(tour.id, next.image), texture => {
         texture.colorSpace = SRGBColorSpace; texture.minFilter = LinearFilter; texture.generateMipmaps = false;
         cache.set(next.image, texture); apply(texture);
       }, undefined, () => setFailed(true));
@@ -115,7 +118,7 @@ export function PanoTour({ tour, onRoom }: { tour: PanoTourData; onRoom?: (room:
       if (!dragging) return;
       const speed = fov / element.clientHeight * Math.PI / 180;
       lon = startLon - (event.clientX - startX) * speed;
-      lat = Math.max(-1.35, Math.min(1.35, startLat + (event.clientY - startY) * speed));
+      lat = Math.max(-limit, Math.min(limit, startLat + (event.clientY - startY) * speed));
       idleSince = performance.now();
       render();
     };
@@ -124,7 +127,7 @@ export function PanoTour({ tour, onRoom }: { tour: PanoTourData; onRoom?: (room:
     const key = (event: KeyboardEvent) => {
       const step = 0.12;
       if (event.key === 'ArrowLeft') lon -= step; else if (event.key === 'ArrowRight') lon += step;
-      else if (event.key === 'ArrowUp') lat = Math.min(1.35, lat + step); else if (event.key === 'ArrowDown') lat = Math.max(-1.35, lat - step);
+      else if (event.key === 'ArrowUp') lat = Math.min(limit, lat + step); else if (event.key === 'ArrowDown') lat = Math.max(-limit, lat - step);
       else if (event.key === '+' || event.key === '=') fov = Math.max(35, fov - 5); else if (event.key === '-') fov = Math.min(95, fov + 5);
       else return;
       event.preventDefault(); idleSince = performance.now(); render();
@@ -179,7 +182,7 @@ export function PanoTour({ tour, onRoom }: { tour: PanoTourData; onRoom?: (room:
       </span>
     </div>
     <div className="pano-rooms" role="tablist" aria-label="Rooms">
-      {tour.rooms.map(item => <button key={item.id} role="tab" aria-selected={item.id === room.id} onClick={() => go(item.id)} style={{ backgroundImage: `url(${base(tour.id)}${item.image})` }}><span>{item.label}</span></button>)}
+      {tour.rooms.map(item => <button key={item.id} role="tab" aria-selected={item.id === room.id} onClick={() => go(item.id)} style={{ backgroundImage: `url(${imageUrl(tour.id, item.image)})` }}><span>{item.label}</span></button>)}
     </div>
     <p className="pano-hint">Drag to look around · click an arrow to walk into the next room{tour.source ? ` · ${tour.source}` : ''}{debug && pointerU != null ? ` · u = ${pointerU}` : ''}</p>
   </div>;

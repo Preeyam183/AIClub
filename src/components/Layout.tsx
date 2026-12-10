@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, Bell, Box, Calculator, Check, ChevronDown, Heart, House, LayoutDashboard, LayoutList, LogOut, Map as MapIcon, Menu, Plus, Search, ShieldCheck, Store, X } from 'lucide-react';
+import { ArrowUpRight, Bell, Box, Calculator, Check, ChevronDown, Heart, House, LayoutDashboard, LayoutList, LogOut, Map as MapIcon, Menu, Plus, Search, ShieldCheck, Store, Video, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isDemo } from '../lib/supabase';
 import { importedSearchListings } from '../lib/catalog';
@@ -56,6 +56,7 @@ export function Layout() {
     { to: '/saved', label: 'Saved', icon: Heart, count: user && saved.length ? saved.length : 0 },
     { to: '/my-listings', label: 'My listings', icon: Store },
     { to: '/sample-tour', label: '3D tour', icon: Box },
+    { to: '/tour-studio', label: 'Tour studio', icon: Video },
     { to: '/sources', label: 'Trust tiers', icon: ShieldCheck },
     ...(canAdmin ? [{ to: '/admin', label: 'Admin', icon: LayoutDashboard }] : []),
   ];
