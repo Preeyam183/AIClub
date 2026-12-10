@@ -9,7 +9,7 @@ import { isDemo } from '../lib/supabase';
 import type { useCatalog } from '../lib/useCatalog';
 import { applyAdmin, comparisonDate, shortDate, toRow, VERDICTS } from '../lib/market';
 import type { Row, Verdict } from '../lib/market';
-import { adminUpdate, isAdmin, useAdmin } from '../lib/adminStore';
+import { adminUpdate, useAdmin, useIsAdmin } from '../lib/adminStore';
 import { TIERS } from '../lib/sources';
 import { EmptyState } from '../components/Layout';
 import { Thumb, TierBadge } from '../components/ui';
@@ -28,7 +28,8 @@ function reasons(row: Row, now: Date, approved: boolean) {
 }
 
 export function AdminPage() {
-  const { user, listings, inquiries, alerts, setAuthOpen } = useApp();
+  const { user, listings, inquiries, alerts, setAuthOpen, notify } = useApp();
+  const canAdmin = useIsAdmin(user?.id, isDemo);
   const catalog = useOutletContext<ReturnType<typeof useCatalog>>();
   const admin = useAdmin();
   const [tab, setTab] = useState<Tab>('overview');
@@ -38,7 +39,8 @@ export function AdminPage() {
     .map(entry => toRow(entry, catalog.rows, now)), [listings, catalog.rows, now]);
   const rows = useMemo(() => applyAdmin(base, admin, true), [base, admin]);
 
-  if (!isAdmin(user?.email, isDemo)) return <div className="page"><EmptyState title="Admins only" description="Sign in with an admin account to review listings." action="Sign in" onClick={() => setAuthOpen(true)} /></div>;
+  if (!canAdmin) return <div className="page"><EmptyState title="Admins only" description={user ? 'Your account isn’t an admin. Ask the project owner to add you.' : 'Sign in with an admin account to review listings.'} action={user ? 'Back to listings' : 'Sign in'} onClick={user ? undefined : () => setAuthOpen(true)} /></div>;
+  const save = (key: string, change: Parameters<typeof adminUpdate>[1]) => adminUpdate(key, change).catch((error: Error) => notify(error.message, true));
 
   const hidden = rows.filter(row => admin[row.key]?.status === 'hidden');
   const live = rows.filter(row => admin[row.key]?.status !== 'hidden');
@@ -63,7 +65,7 @@ export function AdminPage() {
 
   return <div className="page admin-page">
     <div className="properties-head">
-      <div><p className="eyebrow">Admin</p><h1>Moderation & data</h1><p>Review flagged listings, attach photos, adjust source tiers and watch activity.{isDemo ? ' Demo mode: decisions are saved in this browser.' : ''}</p></div>
+      <div><p className="eyebrow">Admin</p><h1>Moderation & data</h1><p>Review flagged listings, attach photos, adjust source tiers and watch activity.{isDemo ? ' Demo mode: decisions are saved in this browser.' : ' Decisions are shared with every visitor.'}</p></div>
       <div className="properties-actions"><Link className="button outline" to="/sources">Tier rules <ArrowUpRight size={15} /></Link></div>
     </div>
     <div className="admin-tabs" role="tablist">{tabs.map(item => <button key={item.id} role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)}><item.icon size={16} />{item.label}{item.count != null && <span>{item.count}</span>}</button>)}</div>
@@ -98,7 +100,7 @@ export function AdminPage() {
           <td><span className={`status-pill ${admin[row.key]?.status === 'hidden' ? 'overpriced' : admin[row.key]?.status === 'approved' ? 'good_deal' : 'none'}`}>{admin[row.key]?.status === 'hidden' ? 'Hidden' : admin[row.key]?.status === 'approved' ? 'Approved' : 'Live'}</span></td>
           <td>{row.check ? <span className={`status-pill ${row.check.verdict}`}>{VERDICTS[row.check.verdict].short}</span> : <span className="status-pill none">No data</span>}</td>
           <td className="mono">{row.price ? money(row.price) : '—'}</td>
-          <td><select className="tier-select" aria-label={`Source tier for ${row.address}`} value={admin[row.key]?.tier ?? row.tier} onChange={event => adminUpdate(row.key, { tier: Number(event.target.value) })}>{[1, 2, 3, 4].map(tier => <option key={tier} value={tier}>T{tier} · {TIERS[tier].short}</option>)}</select></td>
+          <td><select className="tier-select" aria-label={`Source tier for ${row.address}`} value={admin[row.key]?.tier ?? row.tier} onChange={event => void save(row.key, { tier: Number(event.target.value) })}>{[1, 2, 3, 4].map(tier => <option key={tier} value={tier}>T{tier} · {TIERS[tier].short}</option>)}</select></td>
           <td className="muted-cell">{shortDate(row.checked)}</td>
           <td className="row-actions"><RowActions row={row} status={admin[row.key]?.status} /></td>
         </tr>)}</tbody>
@@ -142,17 +144,19 @@ function ReviewList({ items, admin }: { items: { row: Row; why: ReturnType<typeo
 }
 
 function RowActions({ row, status }: { row: Row; status?: 'approved' | 'hidden' }) {
+  const { notify } = useApp();
+  const update = (change: Parameters<typeof adminUpdate>[1]) => adminUpdate(row.key, change).catch((error: Error) => notify(error.message, true));
   const [adding, setAdding] = useState(false);
   const [url, setUrl] = useState('');
   function save(event: FormEvent) {
     event.preventDefault();
-    if (/^https:\/\//.test(url.trim())) { adminUpdate(row.key, { photo: url.trim() }); setAdding(false); setUrl(''); }
+    if (/^https:\/\//.test(url.trim())) { void update({ photo: url.trim() }); setAdding(false); setUrl(''); }
   }
   if (adding) return <form className="photo-form" onSubmit={save}><input autoFocus type="url" required placeholder="https://… photo you have rights to use" value={url} onChange={event => setUrl(event.target.value)} /><button className="button blue small">Save</button><button type="button" className="button outline small" onClick={() => setAdding(false)}>Cancel</button></form>;
   return <span className="admin-actions">
-    {status !== 'approved' && <button className="button outline small" onClick={() => adminUpdate(row.key, { status: 'approved' })}><Check size={14} />Approve</button>}
-    {status !== 'hidden' ? <button className="button outline small danger-outline" onClick={() => adminUpdate(row.key, { status: 'hidden' })}><EyeOff size={14} />Hide</button>
-      : <button className="button outline small" onClick={() => adminUpdate(row.key, { status: undefined })}><RotateCcw size={14} />Restore</button>}
+    {status !== 'approved' && <button className="button outline small" onClick={() => void update({ status: 'approved' })}><Check size={14} />Approve</button>}
+    {status !== 'hidden' ? <button className="button outline small danger-outline" onClick={() => void update({ status: 'hidden' })}><EyeOff size={14} />Hide</button>
+      : <button className="button outline small" onClick={() => void update({ status: undefined })}><RotateCcw size={14} />Restore</button>}
     <button className="button outline small" onClick={() => setAdding(true)} title="Attach a photo"><ImagePlus size={14} />Photo</button>
   </span>;
 }

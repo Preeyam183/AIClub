@@ -8,7 +8,7 @@ import { importedSearchListings } from '../lib/catalog';
 import { useCatalog } from '../lib/useCatalog';
 import { AuthModal } from './AuthModal';
 import { AskRentCheck } from './AskRentCheck';
-import { isAdmin } from '../lib/adminStore';
+import { useIsAdmin } from '../lib/adminStore';
 import { alertAccount, alertThreshold, bindAlertDraft, browserStorage } from '../lib/priceAlerts';
 import { dateLabel, money } from '../lib/listings';
 
@@ -48,6 +48,7 @@ export function Layout() {
     navigate(`/?${params}`);
   }
 
+  const canAdmin = useIsAdmin(user?.id, isDemo);
   const nav = [
     { to: '/', label: 'Map search', icon: MapIcon, end: true, active: onBrowse && view !== 'list' && view !== 'grid' },
     { to: '/?view=list', label: 'Properties', icon: LayoutList, active: onBrowse && (view === 'list' || view === 'grid') },
@@ -56,7 +57,7 @@ export function Layout() {
     { to: '/my-listings', label: 'My listings', icon: Store },
     { to: '/sample-tour', label: '3D tour', icon: Box },
     { to: '/sources', label: 'Trust tiers', icon: ShieldCheck },
-    ...(isAdmin(user?.email, isDemo) ? [{ to: '/admin', label: 'Admin', icon: LayoutDashboard }] : []),
+    ...(canAdmin ? [{ to: '/admin', label: 'Admin', icon: LayoutDashboard }] : []),
   ];
 
   return <div className={`app-shell${drawer ? ' drawer-open' : ''}${onBrowse ? ' is-browse' : ''}`}>
