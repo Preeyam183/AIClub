@@ -1,0 +1,157 @@
+{
+ "id": "park-apartment",
+ "title": "12 Livingston Avenue",
+ "source": "Rendered from the sample 3D model",
+ "rooms": [
+  {
+   "id": "living-room",
+   "label": "Living room",
+   "image": "living-room.jpg",
+   "width": 6,
+   "length": 5,
+   "startU": 0.972,
+   "links": [
+    {
+     "to": "primary-bedroom",
+     "u": 0.972,
+     "distance": 4.6
+    },
+    {
+     "to": "kitchen",
+     "u": 0.25,
+     "distance": 5.2
+    },
+    {
+     "to": "second-bedroom",
+     "u": 0.1036,
+     "distance": 5.3
+    }
+   ]
+  },
+  {
+   "id": "kitchen",
+   "label": "Kitchen & dining",
+   "image": "kitchen.jpg",
+   "width": 4.4,
+   "length": 5,
+   "startU": 0.3122,
+   "links": [
+    {
+     "to": "bathroom",
+     "u": 0.3122,
+     "distance": 3.7
+    },
+    {
+     "to": "third-bedroom",
+     "u": 0.0558,
+     "distance": 4.4
+    },
+    {
+     "to": "second-bedroom",
+     "u": 0.9293,
+     "distance": 4.7
+    },
+    {
+     "to": "living-room",
+     "u": 0.75,
+     "distance": 5.2
+    }
+   ]
+  },
+  {
+   "id": "primary-bedroom",
+   "label": "Primary bedroom",
+   "image": "primary-bedroom.jpg",
+   "width": 4.4,
+   "length": 4,
+   "startU": 0.2619,
+   "links": [
+    {
+     "to": "second-bedroom",
+     "u": 0.2619,
+     "distance": 4.0
+    },
+    {
+     "to": "living-room",
+     "u": 0.472,
+     "distance": 4.6
+    }
+   ]
+  },
+  {
+   "id": "second-bedroom",
+   "label": "Second bedroom",
+   "image": "second-bedroom.jpg",
+   "width": 3.6,
+   "length": 3.4,
+   "startU": 0.2545,
+   "links": [
+    {
+     "to": "third-bedroom",
+     "u": 0.2545,
+     "distance": 3.5
+    },
+    {
+     "to": "primary-bedroom",
+     "u": 0.7619,
+     "distance": 4.0
+    },
+    {
+     "to": "kitchen",
+     "u": 0.4293,
+     "distance": 4.7
+    },
+    {
+     "to": "living-room",
+     "u": 0.6036,
+     "distance": 5.3
+    }
+   ]
+  },
+  {
+   "id": "third-bedroom",
+   "label": "Third bedroom",
+   "image": "third-bedroom.jpg",
+   "width": 3.4,
+   "length": 3.2,
+   "startU": 0.7545,
+   "links": [
+    {
+     "to": "second-bedroom",
+     "u": 0.7545,
+     "distance": 3.5
+    },
+    {
+     "to": "kitchen",
+     "u": 0.5558,
+     "distance": 4.4
+    },
+    {
+     "to": "bathroom",
+     "u": 0.4471,
+     "distance": 5.8
+    }
+   ]
+  },
+  {
+   "id": "bathroom",
+   "label": "Bathroom",
+   "image": "bathroom.jpg",
+   "width": 2.4,
+   "length": 2.2,
+   "startU": 0.8122,
+   "links": [
+    {
+     "to": "kitchen",
+     "u": 0.8122,
+     "distance": 3.7
+    },
+    {
+     "to": "third-bedroom",
+     "u": 0.9471,
+     "distance": 5.8
+    }
+   ]
+  }
+ ]
+}

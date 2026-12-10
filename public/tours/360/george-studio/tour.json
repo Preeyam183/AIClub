@@ -1,0 +1,67 @@
+{
+ "id": "george-studio",
+ "title": "77 George Street",
+ "source": "Rendered from the sample 3D model",
+ "rooms": [
+  {
+   "id": "main-room",
+   "label": "Main room",
+   "image": "main-room.jpg",
+   "width": 6,
+   "length": 4.6,
+   "startU": 0.2899,
+   "links": [
+    {
+     "to": "kitchen",
+     "u": 0.2899,
+     "distance": 4.4
+    },
+    {
+     "to": "bathroom",
+     "u": 0.2067,
+     "distance": 4.5
+    }
+   ]
+  },
+  {
+   "id": "kitchen",
+   "label": "Kitchen",
+   "image": "kitchen.jpg",
+   "width": 2.6,
+   "length": 2.4,
+   "startU": 0.0,
+   "links": [
+    {
+     "to": "bathroom",
+     "u": 0.0,
+     "distance": 2.3
+    },
+    {
+     "to": "main-room",
+     "u": 0.7899,
+     "distance": 4.4
+    }
+   ]
+  },
+  {
+   "id": "bathroom",
+   "label": "Bathroom",
+   "image": "bathroom.jpg",
+   "width": 2.6,
+   "length": 2.2,
+   "startU": 0.5,
+   "links": [
+    {
+     "to": "kitchen",
+     "u": 0.5,
+     "distance": 2.3
+    },
+    {
+     "to": "main-room",
+     "u": 0.7067,
+     "distance": 4.5
+    }
+   ]
+  }
+ ]
+}
