@@ -45,6 +45,24 @@ describe('price-drop alert worker: which drops become emails', () => {
     expect(await t.deliveries()).toEqual([expect.objectContaining({ alert_id: alertId, listed_price: 1850, previous_listed_price: 2000, status: 'accepted', attempts: 1, idempotency_key: key, provider_message_id: `fake-${key}` })]);
   });
 
+  it('runs a delivery with the dedicated worker privileges without exposing other Auth users', async () => {
+    const t = await setup();
+    await t.saveAlert(renter, 'total', 1900);
+    await t.editListing({ price: 1850 });
+    await t.db.exec('reset role; set role rentcheck_alert_worker');
+    try {
+      const recipients = await t.db.query('select id from rentcheck_private.alert_recipients');
+      expect(recipients.rows).toEqual([{ id: renter }]);
+      await expect(t.db.query('select email from auth.users')).rejects.toThrow(/permission denied/);
+      await expect(t.db.query('update public.rentcheck_listings set price = 1')).rejects.toThrow(/permission denied/);
+      await expect(t.db.query('delete from public.rentcheck_price_alert_deliveries')).rejects.toThrow(/permission denied/);
+      const result = await t.run({ query: (statement, params) => t.db.query(statement, params) });
+      expect(result.accepted).toHaveLength(1);
+    } finally {
+      await t.db.exec('reset role');
+    }
+  });
+
   it('rerunning the check prepares no duplicate, including two checks at once and a price that bounces back', async () => {
     const t = await setup();
     await t.saveAlert(renter, 'total', 1900);

@@ -22,7 +22,7 @@ The [Edge Functions](supabase/functions) handle marketplace changes, price check
 
 Import this repository from GitHub using the Vite preset. The build command is `npm run build` and the output directory is `dist`. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the existing AIClub project's public settings. Keep `VITE_TOUR_UPLOADS_ENABLED=false` until a worker is verified.
 
-Add the Vercel preview and production origins to the Supabase Auth redirect allowlist so email links return to the current deployment. Set Supabase's Site URL to the production domain after verifying sign-in there. The SPA rewrite in `vercel.json` handles direct listing and tour links.
+Add the Vercel preview and production origins to the Supabase Auth redirect allowlist so email links return to the current deployment. Set Supabase's Site URL to the production domain after verifying sign-in there. The SPA rewrite in `vercel.json` handles direct listing and tour links. The deploy excludes the standalone Python and staging directories through `.vercelignore`.
 
 ## Ask RentCheck
 
@@ -39,7 +39,7 @@ Renters can save an alert for a listing posted on RentCheck. The [worker](supaba
 - `npm run alerts:dry-run` runs the worker with local test data and a fake email provider.
 - `npm run alerts:send-test -- --listing <listing id> --to <verified recipient>` checks settings without connecting. Add `--send` to queue and send at most one email for that listing and recipient.
 
-Configure `ALERT_DATABASE_URL`, `RESEND_API_KEY`, `RENTCHECK_SITE_URL`, and optionally `ALERT_EMAIL_FROM` in the Git-ignored `.env.alerts.local` for a local test. The worker uses a server-only Postgres connection to read verified addresses and write delivery records. Keep its database credentials and Resend key off the frontend.
+Configure `ALERT_DATABASE_URL`, `RESEND_API_KEY`, `RENTCHECK_SITE_URL`, and optionally `ALERT_EMAIL_FROM` in the Git-ignored `.env.alerts.local` for a local test. The worker uses a server-only Postgres connection to read verified addresses and write delivery records. Keep its database credentials and Resend key off the frontend. In Supabase, the `rentcheck_alert_worker` role starts with login disabled. Provision its password outside Git, then set its transaction-pooler URL as the `ALERT_DATABASE_URL` Edge Function secret.
 
 ## Verify and build
 

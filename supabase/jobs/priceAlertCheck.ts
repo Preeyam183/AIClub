@@ -55,7 +55,7 @@ const DUE_ALERTS = `
     u.email
   from public.rentcheck_price_alerts a
   join public.rentcheck_listings l on l.id = a.listing_id
-  join auth.users u on u.id = a.user_id
+  join rentcheck_private.alert_recipients u on u.id = a.user_id
   where l.status = 'published'
     and u.email_confirmed_at is not null and coalesce(u.email, '') <> ''
     and public.rentcheck_listed_price(l.price, l.beds, a.basis) < a.threshold
@@ -154,7 +154,7 @@ const CURRENT = `
   from public.rentcheck_price_alert_deliveries d
   join public.rentcheck_price_alerts a on a.id = d.alert_id
   join public.rentcheck_listings l on l.id = a.listing_id
-  join auth.users u on u.id = a.user_id
+  join rentcheck_private.alert_recipients u on u.id = a.user_id
   where d.id = $1`;
 interface Current extends DueAlert { published: boolean; verified: boolean }
 
