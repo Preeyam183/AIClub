@@ -18,31 +18,34 @@ const SUGGESTED_QUESTIONS = [
   'Which room is the biggest?',
 ];
 
-function suggestionsFor(listing: Listing, facts: SceneFacts | null, tourAvailable: boolean) {
+function suggestionsFor(listing: Listing, facts: SceneFacts | null, tourAvailable: boolean, sampleTour: boolean) {
   if (!tourAvailable) return ['Is this a fair price?', 'Is this listing legit?', 'How much is it per person?', 'When can I move in?'];
   const rooms = facts?.rooms ?? [];
   const has = (pattern: RegExp) => rooms.length === 0 || rooms.some(r => pattern.test(r.label));
   const list = SUGGESTED_QUESTIONS.filter(q => !/bedroom/.test(q) || (listing.beds > 0 && has(/bedroom/i)));
   if (listing.beds === 0) list.unshift('How big is the main room?');
   if (rooms.some(r => /balcony/i.test(r.label))) list.push('Is the balcony big enough for a table?');
-  list.push('Is this a fair price?');
+  if (!sampleTour) list.push('Is this a fair price?');
   return list.slice(0, 5);
 }
 
 export function ListingAssistant({
-  listing, facts, tourAvailable, onHighlight,
+  listing, facts, tourAvailable, sampleTour, onHighlight,
 }: {
   listing: Listing;
   facts: SceneFacts | null;
   tourAvailable: boolean;
+  sampleTour: boolean;
   onHighlight: (ids: string[]) => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const { user, setAuthOpen } = useApp();
-  const connectedListing = !isDemo && listing.status === 'published' && /^[a-f0-9-]{36}$/i.test(listing.id);
-  const canChat = connectedListing && Boolean(user);
+  const publishedListing = listing.status === 'published' && /^[a-f0-9-]{36}$/i.test(listing.id);
+  const chatAvailable = !isDemo && (sampleTour ? tourAvailable : publishedListing);
+  const waitingForTour = sampleTour && facts?.scale !== 'metric';
+  const canChat = chatAvailable && Boolean(user) && !waitingForTour;
   const nextId = useRef(1);
   const log = useRef<HTMLOListElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -71,7 +74,8 @@ export function ListingAssistant({
     const controller = new AbortController();
     request.current = controller;
     try {
-      const ai = await askAiAssistant(text, listing.id, facts, controller.signal);
+      const target = sampleTour ? { sampleTour: true } as const : { listingId: listing.id };
+      const ai = await askAiAssistant(text, target, facts, controller.signal);
       if (controller.signal.aborted) return;
       add({ role: 'assistant', text: ai.text, source: 'ai' });
       onHighlight(ai.highlight);
@@ -88,33 +92,36 @@ export function ListingAssistant({
     ask(draft);
   }
 
-  const suggestions = suggestionsFor(listing, facts, tourAvailable);
+  const suggestions = suggestionsFor(listing, facts, tourAvailable, sampleTour);
   return <section className="assistant" aria-labelledby={headingId}>
     <div className="assistant-heading">
       <span className="assistant-icon" aria-hidden="true"><Sparkles size={16} /></span>
       <div>
         <h3 id={headingId}>Ask about this place</h3>
-        <p>{tourAvailable ? 'Room sizes, furniture, what fits, fair price and the listing details. Answers light up in the 3D tour.' : 'Fair price, how reliable the source is, rent per person and other listing details.'}</p>
+        <p>{sampleTour ? 'Ask about the sample rooms and furniture. Answers can highlight parts of the model.' : tourAvailable ? 'Room sizes, furniture, what fits, fair price and the listing details. Answers light up in the 3D tour.' : 'Fair price, how reliable the source is, rent per person and other listing details.'}</p>
       </div>
     </div>
 
     <ol className="assistant-log" ref={log} aria-live="polite" aria-label="Conversation">
-      {messages.length === 0 && <li className="assistant-empty">
+      {canChat && messages.length === 0 && <li className="assistant-empty">
         <MessageCircle size={18} aria-hidden="true" />
         <span>Try a question below, or type your own.</span>
       </li>}
       {messages.map(message => <li key={message.id} className={`assistant-message from-${message.role}`}>
         <span className="sr-only">{message.role === 'user' ? 'You:' : 'Assistant:'}</span>
         <p>{message.text}</p>
-        {message.source === 'ai' && <small>AI answer · check details with the owner</small>}
+        {message.source === 'ai' && <small>{sampleTour ? 'AI answer · illustrative model' : 'AI answer · check details with the owner'}</small>}
       </li>)}
       {busy && <li className="assistant-message from-assistant pending" role="status">
         <p>Thinking…</p>
       </li>}
     </ol>
 
-    {connectedListing && !user && <button type="button" className="button secondary" onClick={() => setAuthOpen(true)}>Sign in to chat with Gemini</button>}
-    {!connectedListing && <p className="assistant-note">Gemini chat is available on published RentCheck listings in the connected app.</p>}
+    {chatAvailable && !user && <button type="button" className="button secondary" onClick={() => setAuthOpen(true)}>Sign in to chat with Gemini</button>}
+    {!chatAvailable && <p className="assistant-note">{sampleTour
+      ? tourAvailable ? 'Gemini chat is available in the connected RentCheck app.' : 'The sample tour is currently unavailable.'
+      : 'Gemini chat is available on published RentCheck listings in the connected app.'}</p>}
+    {chatAvailable && user && waitingForTour && <p className="assistant-note">Open the sample tour and wait for it to load before asking a question.</p>}
     {canChat && <>
       <div className="assistant-suggestions" role="group" aria-label="Suggested questions">
         {suggestions.map(question => <button key={question} type="button" disabled={busy} onClick={() => ask(question)}>{question}</button>)}
@@ -127,6 +134,6 @@ export function ListingAssistant({
         <button className="button primary" disabled={busy || !draft.trim()} aria-label="Ask"><Send size={16} /></button>
       </form>
     </>}
-    <p className="assistant-note">{tourAvailable ? 'Sizes come from the tour model, so treat them as estimates and measure before you buy furniture.' : 'Price checks compare against Tier 1–3 listings we’ve collected. They’re estimates, not advice.'}</p>
+    <p className="assistant-note">{sampleTour ? 'These measurements describe the sample model.' : tourAvailable ? 'Sizes come from the tour model, so treat them as estimates and measure before you buy furniture.' : 'Price checks compare against Tier 1–3 listings we’ve collected. They’re estimates, not advice.'}</p>
   </section>;
 }

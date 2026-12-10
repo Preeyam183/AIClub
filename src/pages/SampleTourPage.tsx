@@ -9,6 +9,6 @@ export function SampleTourPage() {
     <Link className="back-link" to="/">Back to listings</Link>
     <h1>Explore a sample apartment</h1>
     <p>This model shows how tours work. Its layout and measurements are illustrative.</p>
-    <ListingTour listing={listing} demo tours={tourEnabled} />
+    <ListingTour listing={listing} demo sampleTour tours={tourEnabled} />
   </div>;
 }

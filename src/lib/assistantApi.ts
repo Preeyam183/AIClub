@@ -3,13 +3,15 @@ import type { SceneFacts } from './sceneFacts';
 
 export type ChatTurn = { role: 'user' | 'assistant'; text: string };
 
-export async function askAiAssistant(question: string, listingId: string, facts: SceneFacts | null, signal: AbortSignal) {
+type AssistantTarget = { listingId: string } | { sampleTour: true };
+
+export async function askAiAssistant(question: string, target: AssistantTarget, facts: SceneFacts | null, signal: AbortSignal) {
   const tour = facts?.scale === 'metric' ? {
     rooms: facts.rooms.slice(0, 20).map(({ id, label, width, length, area }) => ({ id, label, width, length, area })),
     objects: facts.objects.slice(0, 30).map(({ id, label, roomId, width, depth, height }) => ({ id, label, roomId, width, depth, height })),
   } : undefined;
   const response = await postEdge<{ text?: unknown; highlight?: unknown }>(
-    'assistant', { question, listingId, tour }, { signedIn: true, signal },
+    'assistant', { question, ...target, tour }, { signedIn: true, signal },
   );
   if (typeof response?.text !== 'string' || !response.text.trim() || response.text.length > 2000) {
     throw new EdgeRequestError(502, 'assistant_unavailable');

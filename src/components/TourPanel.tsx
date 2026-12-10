@@ -37,7 +37,7 @@ export function TourPreview({ asset, onReady, onFacts, highlight }: {
  * The listing's 3D tour plus "Ask about this place". When tours are off or the listing has
  * no published tour, only the assistant shows (it still answers listing questions).
  */
-export function ListingTour({ listing, demo, tours }: { listing: Listing; demo: boolean; tours: boolean }) {
+export function ListingTour({ listing, demo, tours, sampleTour = false }: { listing: Listing; demo: boolean; tours: boolean; sampleTour?: boolean }) {
   const listingId = listing.id;
   const [available, setAvailable] = useState(tours && demo);
   const [opened, setOpened] = useState(false);
@@ -98,7 +98,7 @@ export function ListingTour({ listing, demo, tours }: { listing: Listing; demo: 
     });
   }
 
-  const assistant = <ListingAssistant listing={listing} facts={facts} tourAvailable={available} onHighlight={setHighlight} />;
+  const assistant = <ListingAssistant listing={listing} facts={facts} tourAvailable={available} sampleTour={sampleTour} onHighlight={setHighlight} />;
 
   if (!available) return <section className="listing-tour listing-explorer assistant-only">{assistant}</section>;
   return <section className="listing-tour listing-explorer" aria-labelledby={headingId}>

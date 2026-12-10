@@ -6,7 +6,7 @@ The viewer extracts room floor footprints and furniture bounding boxes from labe
 
 **Ask RentCheck** on Browse sends each typed turn and quick reply to the `rental-search` Edge Function. Gemini interprets the request. RentCheck applies the returned filters to the catalog and computes the match count, prices, and links. Price alerts still require the renter to review and save the alert.
 
-Both functions require `GEMINI_API_KEY` on the hosted Supabase project and enforce the shared request quota before calling Gemini. `RENTCHECK_GEMINI_MODEL` overrides the default. The frontend uses the project's public Supabase configuration. The sample tour can still be explored in demo mode.
+Both functions require `GEMINI_API_KEY` on the hosted Supabase project and enforce the shared request quota before calling Gemini. `RENTCHECK_GEMINI_MODEL` overrides the default. The frontend uses the project's public Supabase configuration. Signed-in renters can also ask Gemini about the sample tour. Its answers use the illustrative model measurements. The sample tour can still be explored in demo mode.
 
 ## Demo apartments
 
