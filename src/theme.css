@@ -828,3 +828,42 @@ label.map-chip { padding: 0 12px; }
 .sources-page .tier-count { color: #2c5a37 !important; }
 .sources-page .eyebrow, .sources-page th { color: var(--slate) !important; }
 .trust-ladder .step { color: var(--slate); }
+
+/* ---------- Listing form: chips, unit type, utilities, photos ---------- */
+.listing-form .amenity-options { margin-top: 0; gap: 7px; }
+.listing-form .amenity-options label { font-size: 12.5px; padding: 7px 12px; border-radius: 999px; border-color: var(--line); color: var(--ink-2); background: var(--surface); transition: background .15s, border-color .15s; }
+.listing-form .amenity-options label:hover { border-color: #c9d0d6; }
+.listing-form .amenity-options label.checked { background: var(--accent-soft); border-color: #bccbf7; color: var(--accent-ink); }
+.listing-form .amenity-options label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chip-picker { display: flex; flex-direction: column; gap: 12px; }
+.chip-add { display: flex; gap: 8px; max-width: 460px; }
+.chip-add input { flex: 1; min-width: 0; min-height: 38px; padding: 7px 12px; border-radius: 10px; border: 1px dashed #c9d0d6; background: var(--raised); font: inherit; font-size: 13.5px; color: var(--ink); }
+.chip-add input:focus { outline: none; border-style: solid; border-color: #b9c1c8; box-shadow: 0 0 0 4px #5f708814; background: var(--surface); }
+.chip-add .button { padding: 8px 13px; font-size: 12.5px; gap: 6px; border-radius: 10px; }
+.chip-row-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: -6px; }
+.chip-actions { display: flex; gap: 14px; }
+.link-button { border: 0; background: none; padding: 2px 0; font-size: 12.5px; font-weight: 500; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #2f5be855; }
+.link-button:hover { text-decoration-color: currentColor; }
+.utility-cost { max-width: 300px; }
+.listing-form .upload-zone { background: var(--raised); border: 1.5px dashed #cfd6dc; border-radius: 14px; color: var(--slate); padding: 26px 16px; gap: 8px; transition: border-color .15s, background .15s; }
+.listing-form .upload-zone strong { color: var(--ink); font-size: 13.5px; font-weight: 600; }
+.listing-form .upload-zone span { color: var(--mute); font-size: 12px; }
+.listing-form .upload-zone:hover { border-color: var(--accent); background: var(--accent-soft); }
+.listing-form .upload-zone.disabled { opacity: .5; pointer-events: none; }
+.photo-drop.dragging .upload-zone { border-color: var(--accent); background: var(--accent-soft); }
+.listing-form .photo-previews { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.listing-form .photo-previews > li { position: relative; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; background: var(--line-2); border: 1px solid var(--line); }
+.listing-form .photo-previews > li.is-cover { box-shadow: 0 0 0 2px var(--accent); border-color: var(--accent); }
+.listing-form .photo-previews img { width: 100%; height: 100%; object-fit: cover; }
+.listing-form .photo-previews button { position: static; width: auto; height: auto; border-radius: 0; background: none; }
+.cover-tag, .listing-form .photo-previews .cover-button { position: absolute !important; left: 8px; top: 8px; right: auto !important; width: auto !important; height: auto !important; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 4px 8px !important; border-radius: 999px !important; background: #0e1210cc !important; color: #fff; backdrop-filter: blur(6px); }
+.listing-form .photo-previews .cover-button { opacity: 0; transition: opacity .15s; border: 0; }
+.listing-form .photo-previews li:hover .cover-button, .listing-form .photo-previews .cover-button:focus-visible { opacity: 1; }
+.photo-tools { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; }
+.listing-form .photo-tools button { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50% !important; background: #ffffffeb !important; color: var(--ink); border: 0; box-shadow: var(--shadow-sm); }
+.listing-form .photo-tools button:disabled { opacity: .35; cursor: default; }
+.listing-form .photo-tools button:last-child:hover { background: #fde8eb !important; color: var(--over); }
+@media (hover: none) { .listing-form .photo-previews .cover-button { opacity: 1; } }
+.utility-lead { margin-bottom: 10px; }
+.utility-cost-note { margin-top: 14px; padding: 11px 14px; border-radius: 10px; background: var(--accent-soft); color: var(--ink-2); font-size: 13px; line-height: 1.6; }
+@media (max-width: 640px) { .listing-form .photo-previews { grid-template-columns: repeat(2, minmax(0, 1fr)); } .chip-add { max-width: none; } }

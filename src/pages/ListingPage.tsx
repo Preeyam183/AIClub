@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useLocation, useOutletContext, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Bath, BedDouble, CalendarDays, Check, ChevronLeft, ChevronRight, Heart, Mail, MapPin, Scan, Send } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bath, BedDouble, CalendarDays, Check, ChevronLeft, ChevronRight, Heart, Home, Mail, MapPin, Scan, Send } from 'lucide-react';
 import { useApp, errorText } from '../context/AppContext';
 import { bedroomLabel, dateLabel, money } from '../lib/listings';
 import { isDemo } from '../lib/supabase';
@@ -16,6 +16,7 @@ import { comparisonDate, toRow } from '../lib/market';
 import { ComparablesSection, LocationSection, TrustSection, VerdictPanel } from '../components/DetailParts';
 import { TierBadge, VerdictChip } from '../components/ui';
 import { PanoSection } from '../components/PanoSection';
+import { readMeta } from '../lib/listingMeta';
 
 export function ListingPage() {
   const { id } = useParams();
@@ -51,6 +52,7 @@ function LandlordListingPage({ id }: { id: string | undefined }) {
     catch (error) { setError(errorText(error)); }
     finally { setBusy(false); }
   }
+  const meta = readMeta(listing);
   const row = toRow({ kind: 'landlord', listing }, pool, comparisonDate(pool, isDemo));
   return <div className="page detail-page">
     <div className="detail-topline"><Link className="back-link" to={returnTo}><ArrowLeft size={16} />Back to places</Link><button className="button outline" onClick={() => void toggleSaved(listing.id)} aria-pressed={saved.includes(listing.id)}><Heart size={16} fill={saved.includes(listing.id) ? 'currentColor' : 'none'} />{saved.includes(listing.id) ? 'Saved' : 'Save place'}</button></div>
@@ -63,9 +65,10 @@ function LandlordListingPage({ id }: { id: string | undefined }) {
     <ListingTour key={listing.id} listing={listing} demo={isDemo}
       tours={tourEnabled && listing.status === 'published' && (isDemo ? sampleListingIds.has(listing.id) : connectedTours)} />
     <div className="detail-columns"><div className="detail-main">
-      <div className="fact-strip"><span><BedDouble />{bedroomLabel(listing.beds)}</span><span><Bath />{listing.baths} bath{listing.baths > 1 ? 's' : ''}</span><span><Scan />{listing.sqft.toLocaleString()} sqft</span><span><CalendarDays />From {dateLabel(listing.available_from)}</span></div>
+      <div className="fact-strip">{meta.unitType && <span><Home />{meta.unitType}</span>}<span><BedDouble />{bedroomLabel(listing.beds)}</span><span><Bath />{listing.baths} bath{listing.baths > 1 ? 's' : ''}</span><span><Scan />{listing.sqft.toLocaleString()} sqft</span><span><CalendarDays />From {dateLabel(listing.available_from)}</span></div>
       <section className="panel"><h2>About this listing</h2><p className="description-text">{listing.description}</p></section>
-      <section className="panel"><h2>Amenities</h2>{listing.amenities.length ? <div className="amenities-grid">{listing.amenities.map(amenity => <span key={amenity}><Check size={16} />{amenity}</span>)}</div> : <p className="muted">Ask the owner about amenities.</p>}</section>
+      <section className="panel"><h2>Amenities</h2>{meta.amenities.length ? <div className="amenities-grid">{meta.amenities.map(amenity => <span key={amenity}><Check size={16} />{amenity}</span>)}</div> : <p className="muted">Ask the owner about amenities.</p>}</section>
+      <section className="panel"><h2>Utilities</h2>{meta.utilities.length ? <><p className="muted utility-lead">Included in the rent:</p><div className="amenities-grid">{meta.utilities.map(item => <span key={item}><Check size={16} />{item}</span>)}</div></> : <p className="muted">The owner hasn’t listed any utilities as included, so budget for them or ask.</p>}{meta.utilityCost ? <p className="utility-cost-note">Other utilities run about <strong>{money(meta.utilityCost)}/month</strong>, so expect around <strong>{money(listing.price + meta.utilityCost)}/month</strong> all in.</p> : null}</section>
       <section className="panel"><h2>Availability</h2><p className="availability"><CalendarDays size={18} />Available {dateLabel(listing.available_from)}{listing.available_to && ` through ${dateLabel(listing.available_to)}`}</p></section>
       <LocationSection row={row} />
       <TrustSection row={row} />

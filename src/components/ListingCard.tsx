@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { unitLabel } from '../lib/listingMeta';
 import { Bath, BedDouble, Heart, MapPin, Scan } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { money } from '../lib/listings';
@@ -20,7 +21,7 @@ export function ListingCard({ listing, returnTo, row, active, onHover }: { listi
         <button className={`heart${isSaved ? ' on' : ''}`} onClick={() => void toggleSaved(listing.id)} aria-label={`${isSaved ? 'Unsave' : 'Save'} ${listing.title}`} aria-pressed={isSaved}><Heart size={19} fill={isSaved ? 'currentColor' : 'none'} /></button></div>
       <h3><MapPin size={15} aria-hidden="true" /><Link to={`/listings/${listing.id}`} state={state}>{listing.address}, {listing.neighborhood || listing.city}</Link></h3>
       <p className="place-title">{listing.title}</p>
-      <div className="place-facts"><span title="Bedrooms"><BedDouble size={15} />{listing.beds === 0 ? 'Studio' : listing.beds}</span><span title="Bathrooms"><Bath size={15} />{listing.baths}</span><span title="Floor area"><Scan size={14} />{listing.sqft.toLocaleString()} ft²</span></div>
+      <div className="place-facts"><span title="Bedrooms"><BedDouble size={15} />{unitLabel(listing)}</span><span title="Bathrooms"><Bath size={15} />{listing.baths}</span><span title="Floor area"><Scan size={14} />{listing.sqft.toLocaleString()} ft²</span></div>
       {row && <div className="place-tags"><TierBadge tier={row.tier} /><VerdictChip check={row.check} /></div>}
     </div>
   </article>;

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { fillPending } from '../lib/photos';
 import type { ReactNode } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { demoListings, DEMO_USER_ID } from '../data/demo';
@@ -203,14 +204,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
           uploaded.push(path);
           urls.push(supabase.storage.from('rentcheck-photos').getPublicUrl(path).data.publicUrl);
         }
-        const data = { ...listing, images: [...listing.images, ...urls] };
+        const data = { ...listing, images: fillPending(listing.images, urls) };
         const existing = listings.some(item => item.id === listing.id);
         sentListing = true;
         const savedListing = await postEdge<Listing>('marketplace',
           { action: existing ? 'update' : 'create', id: listing.id, listing: data }, { signedIn: true });
         setListings(previous => existing
           ? previous.map(item => item.id === listing.id ? savedListing : item) : [savedListing, ...previous]);
-        const removed = listings.find(item => item.id === listing.id)?.images.filter(image => !listing.images.includes(image)) ?? [];
+        const removed = listings.find(item => item.id === listing.id)?.images.filter(image => !data.images.includes(image)) ?? [];
         await removePhotos(uploadedPaths(removed, user.id));
       } else {
         const urls = await Promise.all(files.map(file => new Promise<string>((resolve, reject) => {
@@ -219,7 +220,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           reader.onerror = () => reject(new Error('Could not read the photo.'));
           reader.readAsDataURL(file);
         })));
-        const data = { ...listing, images: [...listing.images, ...urls] };
+        const data = { ...listing, images: fillPending(listing.images, urls) };
         updateDemoListings(listings.some(item => item.id === listing.id) ? listings.map(item => item.id === listing.id ? data : item) : [data, ...listings]);
       }
     } catch (error) {
