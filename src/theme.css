@@ -795,3 +795,14 @@ label.map-chip { padding: 0 12px; }
 .pano-cta { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; padding: 12px 16px; border-radius: 12px; border: 1px dashed var(--line); background: var(--raised); font-size: 13.5px; color: var(--slate); }
 .pano-cta a, .pano-section header a { color: var(--blue-ink); font-weight: 600; }
 @media (max-width: 1000px) { .studio-grid { grid-template-columns: 1fr; } .studio-right { position: static; } }
+
+/* Landlord contact */
+.contact-panel.locked { background: linear-gradient(160deg, #f5f8ff, #fff 60%); border-color: #d5e0fb; }
+.contact-panel .button { margin-top: 2px; }
+.contact-lines { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 9px; font-size: 14px; color: var(--ink-2); }
+.contact-lines li { display: flex; align-items: center; gap: 10px; }
+.contact-lines svg { color: var(--slate); flex: none; }
+.contact-lines a { color: var(--blue-ink); font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
+.contact-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.contact-template summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 8px; }
+.contact-template pre { white-space: pre-wrap; font: 13px/1.6 var(--sans); color: var(--ink-2); background: var(--raised); border: 1px solid var(--line-2); border-radius: 10px; padding: 12px 14px; margin: 0 0 8px; }

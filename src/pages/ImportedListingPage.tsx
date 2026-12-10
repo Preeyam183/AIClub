@@ -11,6 +11,7 @@ import { useAdmin } from '../lib/adminStore';
 import { isDemo } from '../lib/supabase';
 import { ComparablesSection, LocationSection, ShaderCover, TrustSection, VerdictPanel } from '../components/DetailParts';
 import { TierBadge, VerdictChip } from '../components/ui';
+import { ContactPanel } from '../components/ContactPanel';
 
 export function ImportedListingPage({ legacySourceId }: { legacySourceId?: string }) {
   const params = useParams();
@@ -67,6 +68,7 @@ function ImportedListingDetails({ listing, pool }: { listing: ImportedListing; p
           {listing.eligibility_restricted && <p className="muted">Eligibility restrictions apply</p>}
           <p className="muted">Check the original listing for current availability, photos, and application details.</p>
         </section>
+        <ContactPanel listing={listing} />
         <LocationSection row={row} />
         <TrustSection row={row} />
         <ComparablesSection row={row} />
