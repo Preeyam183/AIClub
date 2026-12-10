@@ -1,19 +1,11 @@
-import { edgeOrigin, EdgeRequestError, postEdge } from './edge';
+import { EdgeRequestError, postEdge } from './edge';
 import type { ListingType } from '../types';
-import { canonicalArea, interpretLocally } from './searchInterpreter';
+import { canonicalArea } from './searchInterpreter';
 import type { InterpretContext, ParsedSearch, SearchInterpreter } from './searchInterpreter';
-
-/**
- * Gemini interpretation for Ask RentCheck, through the assistant service's /api/v1/rental-search
- * endpoint (the Gemini key stays on the server). Only the latest message and the minimal search
- * context are sent: never listings, earlier messages or account details. Any failure or invalid
- * answer falls back to the local rules, so search always works.
- */
-const geminiEnabled = Boolean(edgeOrigin) && import.meta.env.VITE_ASSISTANT_ENABLED === 'true';
 
 const LISTING_TYPES: ListingType[] = ['Lease', 'Sublease', 'Rental'];
 const FLAGS = ['furnished', 'pets', 'roomsOnly', 'refine', 'reset'] as const;
-const KEYS = new Set(['area', 'beds', 'maxRent', 'rentBasis', 'listingType', 'answer', 'show', 'alert', ...FLAGS]);
+const KEYS = new Set(['area', 'beds', 'maxRent', 'rentBasis', 'listingType', 'answer', 'show', 'alert', 'reply', ...FLAGS]);
 const isInt = (value: unknown, min: number, max: number): value is number => Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -69,6 +61,10 @@ export function sanitizeParsedSearch(raw: unknown): ParsedSearch | null {
       search.alert.basis = alert.basis;
     }
   }
+  if (raw.reply !== undefined) {
+    if (typeof raw.reply !== 'string' || !raw.reply.trim() || raw.reply.length > 500) return null;
+    search.reply = raw.reply.trim();
+  }
   for (const flag of FLAGS) {
     if (raw[flag] === undefined) continue;
     if (typeof raw[flag] !== 'boolean') return null;
@@ -77,65 +73,31 @@ export function sanitizeParsedSearch(raw: unknown): ParsedSearch | null {
   return search;
 }
 
-/** The context Gemini gets: active filters, the pending question, and whether the last search matched. */
-function geminiContext({ filters, pendingQuestion, lastSearchHadMatches }: InterpretContext) {
-  return Object.fromEntries(Object.entries({ filters, pendingQuestion, lastSearchHadMatches }).filter(([, value]) => value !== undefined));
-}
-
-/**
- * How long a message waits for the service, response body included, before local search answers instead.
- * The service's own deadline for Gemini (6 s by default, RENTAL_SEARCH_DEADLINE_SECONDS) ends first, so it
- * normally answers (or reports 504) before this; giving up here also closes the connection, which cancels
- * the service's Gemini call.
- */
 export const RENTAL_SEARCH_TIMEOUT_MS = 8000;
 
-export function createRemoteInterpreter({ origin = '', fetch: fetchImpl = globalThis.fetch.bind(globalThis), timeoutMs = RENTAL_SEARCH_TIMEOUT_MS,
-  fallback = interpretLocally, lookup }: {
-  origin?: string; fetch?: typeof fetch; timeoutMs?: number; fallback?: SearchInterpreter;
-  lookup?: (body: { message: string; context: object }, signal: AbortSignal) => Promise<unknown>;
-}): SearchInterpreter {
-  // A 503 means the service has no Gemini key; stop asking it for the rest of the visit.
-  let configured = true;
-  return async (message, context) => {
-    if (configured) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const body = { message: message.slice(0, 300), context: geminiContext(context) };
-        const payload = lookup ? await lookup(body, controller.signal) : await (async () => {
-          const response = await fetchImpl(`${origin}/api/v1/rental-search`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'omit',
-            referrerPolicy: 'no-referrer', signal: controller.signal, body: JSON.stringify(body),
-          });
-          if (response.status === 503) configured = false;
-          return response.ok ? await response.json() : null;
-        })();
-        const search = sanitizeParsedSearch((payload as { search?: unknown } | null)?.search);
-        if (search) {
-          if (search.area === undefined) return search;
-          const area = canonicalArea(search.area, context.knownAreas);
-          const { area: _area, ...rest } = search;
-          return area ? { ...rest, area } : rest;
-        }
-      } catch (error) {
-        if (error instanceof EdgeRequestError && error.status === 503) configured = false;
-      } finally {
-        clearTimeout(timer);
-      }
+type SearchRequest = { message: string; context: Omit<InterpretContext, 'knownAreas'> };
+
+export function createRemoteInterpreter(
+  lookup: (body: SearchRequest, signal: AbortSignal) => Promise<unknown>,
+  timeoutMs = RENTAL_SEARCH_TIMEOUT_MS,
+): SearchInterpreter {
+  return async (message, { knownAreas, ...context }) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const payload = await lookup({ message: message.slice(0, 300), context }, controller.signal);
+      const search = sanitizeParsedSearch((payload as { search?: unknown } | null)?.search);
+      if (!search || !Object.keys(search).length) throw new EdgeRequestError(502, 'assistant_unavailable');
+      if (search.area === undefined) return search;
+      const { area, ...rest } = search;
+      const canonical = canonicalArea(area, knownAreas);
+      return canonical ? { ...rest, area: canonical } : rest;
+    } finally {
+      clearTimeout(timer);
     }
-    return fallback(message, context);
   };
 }
 
-/** Gemini through the assistant service when it's configured, otherwise the local rules. */
-const askHostedGemini = createRemoteInterpreter({
-  lookup: (body, signal) => postEdge('rental-search', body, { signedIn: true, signal }),
-});
-
-export const rentalSearchInterpreter: SearchInterpreter = async (message, context) => {
-  const local = await interpretLocally(message, context);
-  // Explicit alert consent and its follow-ups stay in the local state machine.
-  if (!geminiEnabled || local.alert || context.pendingQuestion?.kind.startsWith('alert')) return local;
-  return askHostedGemini(message, context);
-};
+export const rentalSearchInterpreter = createRemoteInterpreter(
+  (body, signal) => postEdge('rental-search', body, { signedIn: true, signal }),
+);

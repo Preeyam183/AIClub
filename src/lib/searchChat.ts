@@ -1,7 +1,7 @@
 import type { Listing } from '../types';
 import { describeCriteria, hasCriteria, knownAreas, listingName, searchListings } from './rentalSearch';
 import type { ListingMatch, SearchCriteria } from './rentalSearch';
-import { interpretLocally, mentionsBedrooms, readBedCount, shortAnswer } from './searchInterpreter';
+import { mentionsBedrooms } from './searchInterpreter';
 import type { InterpretContext, ParsedSearch, SearchInterpreter } from './searchInterpreter';
 import { ALERT_QUESTION_KINDS, continueAlert, startAlert } from './priceAlerts';
 import type { AlertAccount, AlertPreview, AlertState } from './priceAlerts';
@@ -60,12 +60,12 @@ export type ChatReply =
   | { kind: 'help'; text: string }
   | { kind: 'alert-preview'; text: string; preview: AlertPreview };
 
-type Draft = Omit<ParsedSearch, 'refine' | 'reset' | 'answer' | 'show'>;
+type Draft = Omit<ParsedSearch, 'refine' | 'reset' | 'answer' | 'show' | 'reply'>;
 
 const defined = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
 
 function draftOf(parsed: ParsedSearch): Draft {
-  const { refine: _refine, reset: _reset, answer: _answer, show: _show, ...draft } = parsed;
+  const { refine: _refine, reset: _reset, answer: _answer, show: _show, reply: _reply, ...draft } = parsed;
   return defined(draft);
 }
 
@@ -106,22 +106,8 @@ function resultsReply(listings: Listing[], criteria: SearchCriteria, cheapestOnl
 export async function replyToRenter(
   state: ChatState,
   message: string,
-  { listings, interpret = interpretLocally, account = null, savingEnabled = false }: { listings: Listing[]; interpret?: SearchInterpreter; account?: AlertAccount | null; savingEnabled?: boolean },
+  { listings, interpret, account = null, savingEnabled = false }: { listings: Listing[]; interpret: SearchInterpreter; account?: AlertAccount | null; savingEnabled?: boolean },
 ): Promise<{ state: ChatState; reply: ChatReply }> {
-  // Answers to "Did you mean five bedrooms?" and "How many bedrooms?" are read here, without the
-  // interpreter. Anything else drops the question and is read as a new message.
-  let confirmed: ParsedSearch | undefined;
-  if (state.bedsCheck) {
-    const { bedsCheck: check, ...rest } = state;
-    const answer = shortAnswer(message);
-    const count = readBedCount(message);
-    if (count) confirmed = { ...check.parsed, beds: count };
-    else if (answer === 'yes' && check.asked === 'confirm') confirmed = check.parsed;
-    else if (answer === 'yes' || answer === 'no') {
-      return { state: { ...rest, bedsCheck: { ...check, asked: 'count' } }, reply: { kind: 'question', text: BEDS_COUNT_QUESTION, options: [] } };
-    }
-    state = rest;
-  }
   const { pending } = state;
   const asked = pending?.asked ?? 'basis';
   const alertQuestion = state.alert && { kind: ALERT_QUESTION_KINDS[state.alert.asked], text: state.alert.reply.text.slice(0, 200) };
@@ -130,9 +116,24 @@ export async function replyToRenter(
     knownAreas: knownAreas(listings),
     filters: pending ? pending.criteria : state.last,
     pendingQuestion: alertQuestion || (pending ? { kind: asked, text: QUESTIONS[asked].text, maxRent: pending.maxRent } : undefined),
+    bedConfirmation: state.bedsCheck && { kind: state.bedsCheck.asked, beds: state.bedsCheck.parsed.beds },
     lastSearchHadMatches: state.last ? (state.lastMatches ?? 0) > 0 : undefined,
   });
-  const parsed = confirmed ?? await interpret(message, context);
+  let parsed = await interpret(message, context);
+  let confirmed = false;
+  if (state.bedsCheck) {
+    const { bedsCheck: check, ...rest } = state;
+    if (parsed.beds && !parsed.area && !parsed.alert && parsed.maxRent === undefined && !parsed.reset) {
+      parsed = { ...check.parsed, beds: parsed.beds };
+      confirmed = true;
+    } else if (parsed.answer === 'yes' && check.asked === 'confirm') {
+      parsed = check.parsed;
+      confirmed = true;
+    } else if (parsed.answer === 'yes' || parsed.answer === 'no') {
+      return { state: { ...rest, bedsCheck: { ...check, asked: 'count' } }, reply: { kind: 'question', text: BEDS_COUNT_QUESTION, options: [] } };
+    }
+    state = rest;
+  }
   const run = (criteria: SearchCriteria) => {
     const reply = resultsReply(listings, criteria, parsed.show === 'cheapest');
     return { state: { last: criteria, lastMatches: reply.kind === 'results' ? reply.total : 0, lastShown: reply.kind === 'results' ? reply.matches.map(match => match.listing.id) : [] }, reply };
@@ -150,7 +151,7 @@ export async function replyToRenter(
     return { state: { ...state, pending: undefined, alert: turn.alert }, reply: turn.reply };
   }
   const said = draftOf(parsed);
-  const help = { state, reply: { kind: 'help', text: HELP } as ChatReply };
+  const help = { state, reply: { kind: 'help', text: parsed.reply ?? HELP } as ChatReply };
 
   // A bedroom count the message doesn't plainly state (a model reading "5 befroom") is confirmed first.
   // A count carried over from the active search isn't new, so it isn't asked about.

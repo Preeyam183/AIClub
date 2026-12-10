@@ -10,17 +10,21 @@ RentCheck is a Rutgers–New Brunswick rental marketplace. Browse landlord posts
 
 Use the existing AIClub project in Supabase. Set the project URL and publishable key in the Vite variables from the example file. Add the Vite origin, normally http://localhost:5173, to the project’s Auth redirect allowlist for email-link sign-in. Leaving both variables blank opens the demo with local browser state, illustrative listings, and the bundled catalog.
 
-Open **Sample 3D tour** from Browse to explore a sample apartment without a worker. Real walkthrough uploads are disabled until a worker is selected and verified. The assistant answers listed facts and supported sample measurements without an API key. See [3D architecture](docs/3D_TOUR_ARCHITECTURE.md), the [CPU worker runbook](staging/README.md#cpu-only-host), and [assistant behavior](docs/ASSISTANT.md). Motion-based keyframes, listing photo selection, and face blurring are opt-in CV tools. Review blur results before using any image publicly.
+Open **Sample 3D tour** from Browse to explore a sample apartment without a worker. Real walkthrough uploads are disabled until a worker is selected and verified. See [3D architecture](docs/3D_TOUR_ARCHITECTURE.md), the [CPU worker runbook](staging/README.md#cpu-only-host), and [assistant behavior](docs/ASSISTANT.md). Motion-based keyframes, listing photo selection, and face blurring are opt-in CV tools. Review blur results before using any image publicly.
 
 ## Hosted backend
 
 Supabase Auth handles sessions. Postgres stores landlord listings, favorites, inquiries, imported offers, normalized property locations, source tiers, and tour publication records. The public catalog is a read-only projection. Raw collection records, private user records, and draft tour media have separate access controls.
 
-The [Edge Functions](supabase/functions) handle marketplace changes, price checks, catalog import, signed tour access, and the optional paid assistant. Apply the [root migrations](supabase/migrations) and deploy the functions through the existing project connection. For subsequent imports use the [data pipeline](rentcheck-pipeline/README.md). Preserve the server-side and frontend upload flags in their disabled state until the worker passes the CV acceptance tests.
+The [Edge Functions](supabase/functions) handle marketplace changes, price checks, catalog import, signed tour access, and Gemini chat. Apply the [root migrations](supabase/migrations) and deploy the functions through the existing project connection. For subsequent imports use the [data pipeline](rentcheck-pipeline/README.md). Preserve the server-side and frontend upload flags in their disabled state until the worker passes the CV acceptance tests.
 
 ## Ask RentCheck
 
-Open the **Ask RentCheck** bubble on Browse to search by area, bedrooms, and budget. The chat uses the same posted listings and imported catalog as Browse. Matches for imported offers link to their sources. Browse cards open RentCheck details. Search uses the built-in interpreter by default. To add Gemini for signed-in renters, set `GEMINI_API_KEY` on the existing Supabase project and build the frontend with `VITE_ASSISTANT_ENABLED=true`. Set `RENTCHECK_GEMINI_MODEL` on Supabase to override the default. The search function interprets the current question and filters, then the frontend matches results against the same catalog as Browse.
+Sign in and open **Ask RentCheck** on Browse to search by area, bedrooms, and budget. Gemini interprets each message via the `rental-search` Edge Function. RentCheck matches the returned filters against its posted and imported listings and shows the matching links.
+
+On published RentCheck listings, **Ask about this place** sends questions to the `assistant` Edge Function, which provides Gemini with public listing fields and available price comparisons and calibrated tour measurements. See [assistant behavior](docs/ASSISTANT.md).
+
+Set `GEMINI_API_KEY` as an Edge Function secret on the existing AIClub Supabase project and deploy `assistant` and `rental-search`. Optionally set `RENTCHECK_GEMINI_MODEL` to override the default. A frontend with the project's public Supabase settings enables chat after sign-in. The offline demo shows the chat entry points with a connection message. If Gemini is unavailable, chat reports the error and Browse remains available.
 
 ## Price-drop alert emails
 

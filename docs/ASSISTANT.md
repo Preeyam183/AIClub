@@ -1,25 +1,12 @@
 # 3D tour + "Ask about this place"
 
-Listing pages show the assistant beside an available 3D tour. Ask "Is the living room bigger than the bedroom, and by how much?" and it answers with measured numbers, lights the two rooms up in the tour, and pans the camera to them.
+Signed-in renters can ask about any published RentCheck listing. The `assistant` Edge Function reads its public facts from Postgres, computes the market comparison with the same calculator as the price-check page, and sends this context to Gemini. The function returns Gemini’s answer and, when applicable, room or furniture IDs for the viewer to highlight.
 
-## How it fits together
+The viewer extracts room floor footprints and furniture bounding boxes from labelled tours. Only measurements from tours marked as metric are included with the question. Load the tour before asking about a room. Measurements are estimates, and furniture fit still depends on clearance, doorways, and the usable space.
 
-```
-GLB tour ──► TourViewer ──► extractSceneFacts()  ──► rooms + furniture with sizes (metres)
-                 ▲                                         │
-                 │ highlight ids                           ▼
-                 └──────────── ListingAssistant ◄── answerQuestion()  (in the browser, exact maths)
-                                      │
-                                      └─ optional fallback for signed-in users when enabled
-                                         ──► Supabase Edge Function ──► Gemini (public listing facts)
-```
+**Ask RentCheck** on Browse sends each typed turn and quick reply to the `rental-search` Edge Function. Gemini interprets the request. RentCheck applies the returned filters to the catalog and computes the match count, prices, and links. Price alerts still require the renter to review and save the alert.
 
-- `src/lib/sceneFacts.ts` reads labelled rooms and objects out of a loaded tour. Room size = its floor's footprint. Furniture size = its bounding box in its own frame, so a rotated couch still reports length × depth.
-- `src/lib/assistant.ts` handles comparisons (room vs room, object vs object, object vs room), "will a queen bed fit", biggest/smallest room, total area, what's in a room, and listing facts (rent, pets, laundry, parking, dates). It answers in metres with feet and inches. It never gives metres for a tour whose scale isn't verified.
-- `src/components/TourViewer.tsx` shows room name labels, and highlights and pans to whatever the answer is about (rooms in green, furniture in orange).
-- `src/components/ListingAssistant.tsx` is the chat. A size question asked before the tour has loaded opens the tour, waits for the measurements, then answers.
-
-The optional Edge Function requires VITE_ASSISTANT_ENABLED=true in the frontend and GEMINI_API_KEY and optional RENTCHECK_GEMINI_MODEL in Supabase. It reads published listing facts from Postgres. The built-in assistant handles supported tour measurements and local demo answers. In the connected app, price estimates come from the hosted price-check function.
+Both functions require `GEMINI_API_KEY` on the hosted Supabase project and enforce the shared request quota before calling Gemini. `RENTCHECK_GEMINI_MODEL` overrides the default. The frontend uses the project's public Supabase configuration. The sample tour can still be explored in demo mode.
 
 ## Demo apartments
 

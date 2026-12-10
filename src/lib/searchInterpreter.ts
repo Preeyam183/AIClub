@@ -16,6 +16,7 @@ export interface AlertRequest {
 
 /** What one renter message says. Fields the message doesn't mention stay undefined. */
 export interface ParsedSearch {
+  reply?: string;
   area?: string;
   beds?: SearchCriteria['beds'];
   maxRent?: number;
@@ -47,6 +48,7 @@ export interface InterpretContext {
   filters?: SearchCriteria;
   /** The question RentCheck is waiting on, if any. */
   pendingQuestion?: { kind: PendingQuestionKind; text: string; maxRent?: number };
+  bedConfirmation?: { kind: 'confirm' | 'count'; beds: SearchCriteria['beds'] };
   /** Whether the last search found any listings. */
   lastSearchHadMatches?: boolean;
 }
@@ -204,6 +206,12 @@ export function readBedCount(message: string): SearchCriteria['beds'] | undefine
 
 /** Rule-based interpreter for common renter phrasings; no network calls. */
 export const interpretLocally: SearchInterpreter = (message, context) => {
+  if (context.bedConfirmation) {
+    const answer = shortAnswer(message);
+    const beds = readBedCount(message);
+    if (beds || answer) return { beds, answer };
+  }
+
   const text = normalize(message);
   if (RESET.test(text)) return { reset: true };
   const answer = shortAnswer(text);

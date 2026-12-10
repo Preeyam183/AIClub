@@ -22,7 +22,11 @@ function mockService(...answers: (object | Response | Error)[]) {
     if (answer instanceof Response) return answer;
     return new Response(JSON.stringify({ search: answer }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof globalThis.fetch;
-  return { sent, interpret: createRemoteInterpreter({ origin: ORIGIN, fetch }) };
+  return { sent, interpret: createRemoteInterpreter(async (body, signal) => {
+    const response = await fetch(`${ORIGIN}/api/v1/rental-search`, { body: JSON.stringify(body), signal });
+    if (!response.ok) throw new Error(`Service returned ${response.status}`);
+    return response.json();
+  }) };
 }
 
 async function converse(interpret: SearchInterpreter, ...messages: string[]) {
@@ -112,93 +116,49 @@ describe('Ask RentCheck with Gemini (mocked)', () => {
 });
 
 describe('falling back to local search', () => {
-  const LOCAL_EXAMPLE = 'Two bedrooms near College Ave up to $1,200 per bed';
-  const LOCAL_IDS = ['nb-acom-10-landing-2br', 'nb-och-130-easton-2br', 'nb-och-205-easton', 'nb-och-66-sicard'];
-
   it.each([
-    ['the service is offline', new TypeError('Failed to fetch')],
-    ['Gemini is unavailable (502)', new Response('{"detail":"unavailable"}', { status: 502 })],
-    ['the reply is not JSON', new Response('<html>oops</html>', { status: 200 })],
-    ['bedrooms are out of range', { beds: { min: -2 } }],
-    ['the budget is not a number', { maxRent: '1200' }],
-    ['an unknown field is present', { area: 'College Ave', listings: ['made up'] }],
-    ['an enum value is invalid', { rentBasis: 'weekly' }],
-    ['the search is missing', new Response('{}', { status: 200 })],
-  ])('still finds listings when %s', async (_case, answer) => {
+    new TypeError('Failed to fetch'),
+    new Response('{}', { status: 502 }),
+    new Response('<html>oops</html>'),
+    { beds: { min: -2 } },
+    { maxRent: '1200' },
+    { listings: ['made up'] },
+    { rentBasis: 'weekly' },
+    new Response('{}'),
+  ])('reports Gemini failures without interpreting the message locally', async answer => {
     const { sent, interpret } = mockService(answer);
-    const { replies } = await converse(interpret, LOCAL_EXAMPLE);
+    await expect(converse(interpret, 'Two bedrooms near College Ave under $1,200 per bed')).rejects.toThrow();
     expect(sent).toHaveLength(1);
-    expect(ids(replies[0])).toEqual(LOCAL_IDS);
   });
 
-  it('falls back when the service is too slow', async () => {
-    const fetch = ((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
-      init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
-    })) as typeof globalThis.fetch;
-    const interpret = createRemoteInterpreter({ origin: ORIGIN, fetch, timeoutMs: 20 });
-    const { replies } = await converse(interpret, LOCAL_EXAMPLE);
-    expect(ids(replies[0])).toEqual(LOCAL_IDS);
-  });
-
-  it('falls back when the answer starts but its body stalls, and aborts the request', async () => {
-    let aborted = false;
-    const fetch = ((_url: string, init: RequestInit) => Promise.resolve({
-      ok: true, status: 200,
-      json: () => new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => {
-        aborted = true;
-        reject(new DOMException('Aborted', 'AbortError'));
-      })),
-    })) as unknown as typeof globalThis.fetch;
-    const interpret = createRemoteInterpreter({ origin: ORIGIN, fetch, timeoutMs: 20 });
-    const { replies } = await converse(interpret, LOCAL_EXAMPLE);
-    expect(aborted).toBe(true);
-    expect(ids(replies[0])).toEqual(LOCAL_IDS);
-  });
-
-  it('falls back on the service’s own timeout (504) and asks it again next time', async () => {
-    const tooLong = new Response('{"detail":"Rental search AI took too long."}', { status: 504 });
-    const { sent, interpret } = mockService(tooLong, { beds: { min: 3, max: 3 }, refine: true });
-    const { replies } = await converse(interpret, LOCAL_EXAMPLE, 'Actually, make it three bedrooms');
+  it('retries Gemini on the next turn after an outage', async () => {
+    const { sent, interpret } = mockService(new Response('{}', { status: 503 }), { beds: { min: 3, max: 3 } });
+    await expect(converse(interpret, 'Three bedrooms')).rejects.toThrow();
+    const { replies } = await converse(interpret, 'Three bedrooms');
+    expect(replies[0]).toMatchObject({ kind: 'results', criteria: { beds: { min: 3, max: 3 } } });
     expect(sent).toHaveLength(2);
-    expect(ids(replies[0])).toEqual(LOCAL_IDS);
-    expect(replies[1]).toMatchObject({ kind: 'results', criteria: { beds: { min: 3, max: 3 } } });
   });
 
-  it('waits 8 seconds by default, longer than the service’s 6-second deadline', async () => {
-    expect(RENTAL_SEARCH_TIMEOUT_MS).toBe(8000);
+  it('shows Gemini’s conversational reply when there are no search filters', async () => {
+    const { interpret } = mockService({ reply: 'Hi! Which Rutgers campus would you like to live near?' });
+    const { replies } = await converse(interpret, 'Hi');
+    expect(replies).toEqual([{ kind: 'help', text: 'Hi! Which Rutgers campus would you like to live near?' }]);
+  });
+
+  it('aborts a stalled response after the deadline', async () => {
     vi.useFakeTimers();
     try {
-      let aborted = false;
-      const fetch = ((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
-        init.signal?.addEventListener('abort', () => { aborted = true; reject(new DOMException('Aborted', 'AbortError')); });
-      })) as typeof globalThis.fetch;
-      const local = { beds: { min: 1, max: 1 } };
-      const pending = createRemoteInterpreter({ origin: ORIGIN, fetch, fallback: async () => local })(LOCAL_EXAMPLE, {} as never);
-      await vi.advanceTimersByTimeAsync(7999);
-      expect(aborted).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(aborted).toBe(true);
-      expect(await pending).toBe(local);
+      const lookup = vi.fn((_body, signal: AbortSignal) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      }));
+      const pending = createRemoteInterpreter(lookup)('Two bedrooms', { knownAreas: [] });
+      const rejected = expect(pending).rejects.toThrow('Aborted');
+      await vi.advanceTimersByTimeAsync(RENTAL_SEARCH_TIMEOUT_MS);
+      await rejected;
+      expect(lookup.mock.calls[0][1].aborted).toBe(true);
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it('uses local search while rate limited (429), then asks the service again on the next message', async () => {
-    const limited = new Response('{"detail":"Too many rental-search requests. Try again shortly."}', { status: 429, headers: { 'Retry-After': '30' } });
-    const { sent, interpret } = mockService(limited, { beds: { min: 3, max: 3 }, refine: true });
-    const { replies } = await converse(interpret, LOCAL_EXAMPLE, 'Actually, make it three bedrooms');
-    expect(sent).toHaveLength(2);
-    expect(ids(replies[0])).toEqual(LOCAL_IDS);
-    expect(replies[1]).toMatchObject({ kind: 'results', criteria: { area: 'College Ave', beds: { min: 3, max: 3 } } });
-  });
-
-  it('stops calling a service that has no Gemini key (503) and keeps the room-only search working', async () => {
-    const { sent, interpret } = mockService(new Response('{"detail":"Rental search AI isn’t configured."}', { status: 503 }));
-    const { replies } = await converse(interpret, 'A room near College Ave up to $1,200', 'Two bedrooms up to $1,200');
-    expect(sent).toHaveLength(1);
-    expect(replies[0]).toMatchObject({ kind: 'results', total: 9, criteria: { roomsOnly: true } });
-    expect(replies[1].text).toBe('Total rent or rent per bed?');
   });
 });
 
@@ -218,8 +178,8 @@ describe('Ask RentCheck with Gemini (mocked): a misspelled bedroom count', () =>
   const FIVE = { beds: { min: 5, max: 5 } };
   const texts = (replies: ChatReply[]) => replies.map(reply => reply.kind === 'question' ? [reply.text, reply.options] : reply.text);
 
-  it('asks “Did you mean five bedrooms?” before showing listings, and a yes runs the search without asking Gemini again', async () => {
-    const { sent, interpret } = mockService(FIVE);
+  it('asks “Did you mean five bedrooms?” before showing listings, and Gemini reads the confirmation', async () => {
+    const { sent, interpret } = mockService(FIVE, { answer: 'yes' });
     const { replies, state } = await converse(interpret, 'i am looking fro a 5 befroom', 'Yes');
     expect(texts(replies)).toEqual([
       ['Did you mean five bedrooms?', ['Yes', 'No']],
@@ -227,23 +187,24 @@ describe('Ask RentCheck with Gemini (mocked): a misspelled bedroom count', () =>
     ]);
     expect(replies[1].kind === 'results' && replies[1].criteria).toEqual(FIVE);
     expect(ids(replies[1])).toEqual(['nb-forrent-53-carman-5br', 'nb-rc-15-hale']);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].body.context.bedConfirmation).toEqual({ kind: 'confirm', ...FIVE });
     expect(state.bedsCheck).toBeUndefined();
   });
 
   it('a yes keeps the other filters from the same message', async () => {
-    const { sent, interpret } = mockService({ ...FIVE, maxRent: 820, rentBasis: 'per_bed' });
+    const { sent, interpret } = mockService({ ...FIVE, maxRent: 820, rentBasis: 'per_bed' }, { answer: 'yes' });
     const { replies } = await converse(interpret, 'i am looking fro a 5 befroom under $820 per bed', 'yes');
     expect(texts(replies)).toEqual([
       ['Did you mean five bedrooms?', ['Yes', 'No']],
       '1 listing matches 5 bedrooms, up to $820 per bed.',
     ]);
     expect(ids(replies[1])).toEqual(['nb-forrent-53-carman-5br']);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
   });
 
-  it('a no asks how many bedrooms, and the count runs the search with the other filters, without asking Gemini again', async () => {
-    const { sent, interpret } = mockService({ ...FIVE, maxRent: 820, rentBasis: 'per_bed' });
+  it('a no asks how many bedrooms, and Gemini reads the new count while keeping the other filters', async () => {
+    const { sent, interpret } = mockService({ ...FIVE, maxRent: 820, rentBasis: 'per_bed' }, { answer: 'no' }, { beds: { min: 4, max: 4 } });
     const { replies } = await converse(interpret, 'i am looking fro a 5 befroom under $820 per bed', 'No', '4');
     expect(texts(replies).slice(0, 2)).toEqual([
       ['Did you mean five bedrooms?', ['Yes', 'No']],
@@ -254,7 +215,8 @@ describe('Ask RentCheck with Gemini (mocked): a misspelled bedroom count', () =>
     expect(results.criteria).toEqual({ beds: { min: 4, max: 4 }, budget: { max: 820, basis: 'per_bed' } });
     expect(results.text).toMatch(/^\d+ listings? match(?:es)? 4 bedrooms, up to \$820 per bed\./);
     expect(results.matches.every(match => match.listing.beds === 4)).toBe(true);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(3);
+    expect(sent[2].body.context.bedConfirmation).toMatchObject({ kind: 'count' });
   });
 
   it('goes straight to results for “5 bedrooms” and “5BR”', async () => {

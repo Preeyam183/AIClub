@@ -4,6 +4,7 @@ import { MessageCircle, X } from 'lucide-react';
 import type { Listing } from '../types';
 import { RentalSearchChat } from './RentalSearchChat';
 import { ChatSession } from '../lib/chatSession';
+import { isDemo } from '../lib/supabase';
 import { rentalSearchInterpreter } from '../lib/rentalSearchApi';
 import { alertDraftReady, browserStorage } from '../lib/priceAlerts';
 import type { AlertAccount, AlertPreview, ListingsStatus } from '../lib/priceAlerts';
@@ -64,7 +65,7 @@ export function AskRentCheck({ listings, listingsStatus = 'ready', visible = tru
   // One element tree whether or not it's visible, so hiding it never remounts the chat.
   return <div className={`ask-rentcheck${open ? ' is-open' : ''}`} onKeyDown={onKeyDown} hidden={!visible}>
     {started && <div ref={panel} id={panelId} className="ask-rentcheck-panel" role="dialog" aria-modal="false" aria-labelledby={headingId} tabIndex={-1} hidden={!open}>
-      <RentalSearchChat session={session} listings={listings} listingsStatus={listingsStatus} headingId={headingId} onClose={close} accountId={accountId} account={account} onSignIn={onSignIn} onAlertRestored={() => setOpen(true)} />
+      <RentalSearchChat session={session} listings={listings} listingsStatus={listingsStatus} headingId={headingId} onClose={close} access={isDemo ? 'demo' : accountId ? 'ready' : 'sign-in'} accountId={accountId} account={account} onSignIn={onSignIn} onAlertRestored={() => setOpen(true)} />
     </div>}
     <button ref={launcher} type="button" className="ask-rentcheck-launcher" aria-expanded={open} aria-controls={started ? panelId : undefined} onClick={() => open ? close() : show()}>
       {open ? <X size={20} aria-hidden="true" /> : <MessageCircle size={20} aria-hidden="true" />}

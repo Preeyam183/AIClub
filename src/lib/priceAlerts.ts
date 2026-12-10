@@ -177,7 +177,7 @@ export function continueAlert(alert: AlertState, parsed: ParsedSearch, message: 
     return { reply: { kind: 'help', text: 'Okay, no alert. What kind of place are you looking for?' } };
   }
   const repeat = (): AlertTurn => ({ alert, reply: alert.reply });
-  const nothingElse = !Object.keys(parsed).length;
+  const nothingElse = Object.keys(parsed).every(key => key === 'reply');
   const { draft } = alert;
   switch (alert.asked) {
     case 'consent':

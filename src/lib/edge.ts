@@ -7,6 +7,8 @@ export const edgeKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.m
 export class EdgeRequestError extends Error {
   constructor(readonly status: number, readonly code: string) {
     super({
+      assistant_unavailable: 'Gemini is unavailable right now. Try again in a moment.',
+      assistant_limit: 'You’ve reached the chat limit. Try again later.',
       authentication_required: 'Sign in again and try once more.',
       favorite_unavailable: 'This listing is no longer available to save.',
       inquiry_unavailable: 'This listing is unavailable or you’ve already contacted the owner.',

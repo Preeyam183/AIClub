@@ -7,6 +7,7 @@ import { createRemoteInterpreter } from './rentalSearchApi';
 import { replyToRenter } from './searchChat';
 import { listingName } from './rentalSearch';
 import type { ChatReply, ChatState } from './searchChat';
+import { interpretLocally } from './searchInterpreter';
 import type { SearchInterpreter } from './searchInterpreter';
 import type { Listing } from '../types';
 
@@ -27,7 +28,7 @@ async function converseWith(interpret: SearchInterpreter | undefined, account: A
   let state: ChatState = {};
   const replies: ChatReply[] = [];
   for (const message of messages) {
-    const turn = await replyToRenter(state, message, { listings, account, interpret });
+    const turn = await replyToRenter(state, message, { listings, account, interpret: interpret ?? interpretLocally });
     state = turn.state;
     replies.push(turn.reply);
   }
@@ -151,11 +152,11 @@ describe('missing or ambiguous details', () => {
 describe('price-drop alerts through Gemini (mocked)', () => {
   function mockService(...answers: object[]) {
     const sent: { context: Record<string, unknown> }[] = [];
-    const fetch = (async (_url: string, init: RequestInit) => {
-      sent.push(JSON.parse(String(init.body)));
-      return new Response(JSON.stringify({ search: answers[sent.length - 1] }), { status: 200 });
-    }) as typeof globalThis.fetch;
-    return { sent, interpret: createRemoteInterpreter({ origin: 'http://assistant.test', fetch }) };
+    const interpret = createRemoteInterpreter(async body => {
+      sent.push(body);
+      return { search: answers[sent.length - 1] };
+    });
+    return { sent, interpret };
   }
 
   it('prepares a direct request Gemini read', async () => {
@@ -432,7 +433,7 @@ describe('which alerts can be saved', () => {
   // A place posted on RentCheck: a database ID and no outside source.
   const posted: Listing = { ...demoListings.find(item => item.id === 'college-avenue')!, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: 'Sunny apartment', address: '42 Maple Street', price: 2000, beds: 3 };
   async function ask(account: AlertAccount | null, message: string) {
-    const turn = await replyToRenter({}, message, { listings: [posted, ...marketFixtures], account, savingEnabled: true });
+    const turn = await replyToRenter({}, message, { listings: [posted, ...marketFixtures], account, interpret: interpretLocally, savingEnabled: true });
     return turn;
   }
 
@@ -476,7 +477,7 @@ describe('a misspelled price-drop request after a per-bed search (local rules)',
     let state: ChatState = {};
     const replies: ChatReply[] = [];
     for (const message of messages) {
-      const turn = await replyToRenter(state, message, { listings, account: VERIFIED, savingEnabled: true });
+      const turn = await replyToRenter(state, message, { listings, account: VERIFIED, interpret: interpretLocally, savingEnabled: true });
       state = turn.state;
       replies.push(turn.reply);
     }

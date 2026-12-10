@@ -98,8 +98,7 @@ export function ListingTour({ listing, demo, tours }: { listing: Listing; demo: 
     });
   }
 
-  const assistant = <ListingAssistant listing={listing} facts={facts} tourAvailable={available} tourOpen={opened}
-    onNeedTour={() => { if (!opened) toggle(); }} onHighlight={setHighlight} />;
+  const assistant = <ListingAssistant listing={listing} facts={facts} tourAvailable={available} onHighlight={setHighlight} />;
 
   if (!available) return <section className="listing-tour listing-explorer assistant-only">{assistant}</section>;
   return <section className="listing-tour listing-explorer" aria-labelledby={headingId}>

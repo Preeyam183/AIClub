@@ -260,13 +260,6 @@ function listingAnswer(q: string, listing: Listing, useSnapshot: boolean): Assis
   return null;
 }
 
-export const SUGGESTED_QUESTIONS = [
-  'How much bigger is the living room than the bedroom?',
-  'How long is the couch?',
-  'Will a queen bed fit in the bedroom?',
-  'Which room is the biggest?',
-];
-
 const normalise = (question: string) => question.toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
 const SPATIAL = /\b(big|bigger|biggest|large|larger|largest|small|smaller|smallest|size|sized|dimensions?|measure|long|wide|width|length|tall|height|area|square|sq ?ft|feet|foot|metres?|meters?|fit|fits|space|room for|than|compared?|vs|versus|rooms?|couch|sofa|bed|desk|table|kitchen|bathroom|balcony|furniture)\b/;
 

@@ -4,7 +4,7 @@ import { ALERT_DRAFT_DISCARDED, browserStorage, claimAlertDraft, clearAlertDraft
 import type { AlertAccount, AlertPreview, DraftClaim, ListingsStatus } from './priceAlerts';
 import { replyToRenter } from './searchChat';
 import type { ChatReply, ChatState } from './searchChat';
-import { interpretLocally } from './searchInterpreter';
+import { EdgeRequestError } from './edge';
 import type { SearchInterpreter } from './searchInterpreter';
 
 /**
@@ -31,7 +31,7 @@ export interface ChatContext {
   /** The signed-in account's ID, or null when signed out. Decides whose conversation this is. */
   accountId: string | null;
   account: AlertAccount | null;
-  interpret?: SearchInterpreter;
+  interpret: SearchInterpreter;
   /** Saves an alert. Without it (demo mode), alerts stay previews. */
   onSaveAlert?: (preview: AlertPreview) => Promise<unknown>;
   storage?: DraftStorage;
@@ -130,7 +130,7 @@ export class ChatSession {
     const message = text.trim();
     if (!message || this.view.busy) return;
     const generation = this.view.generation;
-    const { listings, interpret = interpretLocally, account } = this.context;
+    const { listings, interpret, account } = this.context;
     this.add({ role: 'user', text: message });
     this.set({ busy: true });
     try {
@@ -140,8 +140,9 @@ export class ChatSession {
       if (!saveAlertDraft(this.storage, turn.state.alert) && this.state.alert?.asked === 'signIn') clearAlertDraft(this.storage);
       this.state = turn.state;
       this.add({ role: 'assistant', text: turn.reply.text, reply: turn.reply });
-    } catch {
-      if (generation === this.view.generation) this.add({ role: 'assistant', text: 'Sorry, I couldn’t search just now. Please try again.' });
+    } catch (error) {
+      const text = error instanceof EdgeRequestError ? error.message : 'Gemini is unavailable right now. Try again in a moment.';
+      if (generation === this.view.generation) this.add({ role: 'assistant', text });
     } finally {
       if (generation === this.view.generation) this.set({ busy: false });
     }

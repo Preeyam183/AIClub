@@ -18,7 +18,7 @@ async function converse(...messages: string[]) {
   let state: ChatState = {};
   const replies: ChatReply[] = [];
   for (const message of messages) {
-    const turn = await replyToRenter(state, message, { listings });
+    const turn = await replyToRenter(state, message, { listings, interpret: interpretLocally });
     state = turn.state;
     replies.push(turn.reply);
   }
@@ -109,7 +109,7 @@ describe('rental search chat', () => {
   it('finds listings for every example search the chat offers', async () => {
     const demoSearchListings = [...demoListings, ...importedSearchListings(demoCatalog)];
     for (const example of EXAMPLES) {
-      const { reply } = await replyToRenter({}, example, { listings: demoSearchListings });
+      const { reply } = await replyToRenter({}, example, { listings: demoSearchListings, interpret: interpretLocally });
       expect(reply.kind, example).toBe('results');
       expect(reply.kind === 'results' && reply.total, example).toBeGreaterThan(0);
     }

@@ -131,7 +131,7 @@ describe('page rendering', () => {
     });
   });
   it('opens the chat with the greeting, runnable examples and a labelled close button', () => {
-    const html = renderToString(<MemoryRouter><RentalSearchChat session={new ChatSession({ listings: demoListings, accountId: null, account: null })} listings={demoListings} headingId="chat-heading" onClose={() => undefined} /></MemoryRouter>);
+    const html = renderToString(<MemoryRouter><RentalSearchChat session={new ChatSession({ listings: demoListings, accountId: null, account: null, interpret: () => ({}) })} listings={demoListings} headingId="chat-heading" onClose={() => undefined} /></MemoryRouter>);
     expect(html).toContain('<h2 id="chat-heading">Ask RentCheck</h2>');
     expect(html).toContain(GREETING);
     for (const example of EXAMPLES) expect(html).toContain(`>${example}</button>`);

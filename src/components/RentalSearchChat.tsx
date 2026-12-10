@@ -58,11 +58,12 @@ export function AlertPreviewCard({ preview, onSignIn, save = { status: 'idle' },
  * Chat that turns a renter's description into links to matching listings. The conversation lives in
  * `session`, which the caller keeps up to date with the account and listings.
  */
-export function RentalSearchChat({ session: chat, listings, listingsStatus = 'ready', headingId, onClose, accountId = null, account = null, onSignIn, onAlertRestored }: {
+export function RentalSearchChat({ session: chat, listings, listingsStatus = 'ready', headingId, onClose, accountId = null, account = null, onSignIn, onAlertRestored, access = 'ready' }: {
   session: ChatSession; listings: Listing[]; listingsStatus?: ListingsStatus; headingId: string; onClose?: () => void;
   accountId?: string | null; account?: AlertAccount | null; onSignIn?: () => void;
   /** Called when a signed-in renter's alert preview is brought back, so the bubble can open to show it. */
   onAlertRestored?: () => void;
+  access?: 'ready' | 'demo' | 'sign-in';
 }) {
   const { messages, busy, saves, generation } = useSyncExternalStore(chat.subscribe, chat.getView, chat.getView);
   const claimVersion = useSyncExternalStore(chat.subscribe, chat.getClaimVersion, chat.getClaimVersion);
@@ -135,15 +136,17 @@ export function RentalSearchChat({ session: chat, listings, listingsStatus = 're
       {busy && <li className="assistant-message from-assistant pending" role="status"><p>Searching…</p></li>}
     </ol>
 
-    {quickReplies.length > 0 && <div className="assistant-suggestions" role="group" aria-label={latest?.reply?.kind === 'question' ? 'Answers' : 'Example searches'}>
+    {access === 'sign-in' && <button type="button" className="button secondary" onClick={onSignIn}>Sign in to chat with Gemini</button>}
+    {access === 'demo' && <p className="assistant-note">Chat is available in the connected RentCheck app.</p>}
+    {access === 'ready' && quickReplies.length > 0 && <div className="assistant-suggestions" role="group" aria-label={latest?.reply?.kind === 'question' ? 'Answers' : 'Example searches'}>
       {quickReplies.map(option => <button key={option} type="button" disabled={busy} onClick={() => quickReply(option)}>{option}</button>)}
     </div>}
 
-    <form className="assistant-form" onSubmit={submit}>
+    {access === 'ready' && <form className="assistant-form" onSubmit={submit}>
       <label className="sr-only" htmlFor={inputId}>Describe your search</label>
       <input ref={input} id={inputId} value={draft} maxLength={300} autoComplete="off" placeholder="Area, bedrooms, budget…" onChange={event => setDraft(event.target.value)} />
       <button className="button primary" disabled={busy || !draft.trim()} aria-label="Search"><Send size={16} /></button>
-    </form>
+    </form>}
     <p className="assistant-note">Searches the listings on RentCheck. Confirm prices with the landlord before applying.</p>
   </div>;
 }
