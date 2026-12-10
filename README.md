@@ -18,6 +18,12 @@ Supabase Auth handles sessions. Postgres stores landlord listings, favorites, in
 
 The [Edge Functions](supabase/functions) handle marketplace changes, price checks, catalog import, signed tour access, and Gemini chat. Apply the [root migrations](supabase/migrations) and deploy the functions through the existing project connection. For subsequent imports use the [data pipeline](rentcheck-pipeline/README.md). Preserve the server-side and frontend upload flags in their disabled state until the worker passes the CV acceptance tests.
 
+## Deploy the frontend on Vercel
+
+Import this repository from GitHub using the Vite preset. The build command is `npm run build` and the output directory is `dist`. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the existing AIClub project's public settings. Keep `VITE_TOUR_UPLOADS_ENABLED=false` until a worker is verified.
+
+Add the Vercel preview and production origins to the Supabase Auth redirect allowlist so email links return to the current deployment. Set Supabase's Site URL to the production domain after verifying sign-in there. The SPA rewrite in `vercel.json` handles direct listing and tour links.
+
 ## Ask RentCheck
 
 Sign in and open **Ask RentCheck** on Browse to search by area, bedrooms, and budget. Gemini interprets each message via the `rental-search` Edge Function. RentCheck matches the returned filters against its posted and imported listings and shows the matching links.
