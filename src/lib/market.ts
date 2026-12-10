@@ -1,4 +1,5 @@
 import { catalogId, importedListingPath, importedRent, importedTitle, sourceLink } from './catalog';
+import { readMeta } from './listingMeta';
 import type { CatalogEntry, ImportedListing } from './catalog';
 import { checkPrice } from './priceCheck';
 import type { PriceEstimate } from './priceCheck';
@@ -82,16 +83,19 @@ export function toRow(entry: CatalogEntry, pool: ImportedListing[], now: Date): 
     const at = locate({ id: listing.id, address: listing.address, area: listing.neighborhood || listing.city });
     const campus = at ? nearestCampus(at) : null;
     const beds = listing.beds >= 0 ? listing.beds : null;
+    // A single/double/triple room is priced per person, so compare it to per-room rents, not whole units.
+    const room = /room/i.test(readMeta(listing).unitType);
     return {
       key: `landlord:${listing.id}`, kind: 'landlord', id: listing.id, href: `/listings/${listing.id}`,
       title: listing.title, address: listing.address || listing.title, area: listing.neighborhood || listing.city,
-      type: listing.listing_type, price: listing.price, priceMax: null, basisLabel: 'month',
-      perBed: beds == null ? null : Math.round(listing.price / Math.max(beds, 1)), beds, baths: listing.baths || null,
+      type: listing.listing_type, price: listing.price, priceMax: null, basisLabel: room ? 'room' : 'month',
+      perBed: room ? listing.price : beds == null ? null : Math.round(listing.price / Math.max(beds, 1)), beds, baths: listing.baths || null,
       sqft: listing.sqft || null, tier: tierOf(listing), sourceName: 'Posted on RentCheck', sourceUrl: null,
       checked: listing.created_at?.slice(0, 10) || null, image: listing.images[0] ?? null,
       furnished: listing.amenities.includes('Furnished'), restricted: false, at,
       campus: campus && { short: campus.short, minutes: campus.minutes },
-      check: beds == null ? null : check(pool, null, { price: listing.price, basis: 'per_unit', bedrooms: beds, area: listing.neighborhood }, now),
+      check: room ? check(pool, null, { price: listing.price, basis: 'per_room', bedrooms: null, area: listing.neighborhood }, now)
+        : beds == null ? null : check(pool, null, { price: listing.price, basis: 'per_unit', bedrooms: beds, area: listing.neighborhood }, now),
       entry,
     };
   }

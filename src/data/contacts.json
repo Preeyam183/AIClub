@@ -1,0 +1,11 @@
+{
+  "_note": "Public business contact details for property managers, from their own sites or Rutgers pages. Keys match complex_name first, then source_name. Check before the demo; offices change numbers.",
+  "complex:The Vue": { "manager": "The Vue · Pennrose Management", "phone": "844-418-1728", "email": "thevue@pennrose.com", "website": "https://www.pennrose.com/apartments/new-jersey/vue-the/", "office": "110 Somerset St, New Brunswick" },
+  "complex:Premiere Residences": { "manager": "Premiere Residences · Pennrose Management", "phone": "833-213-5571", "email": "Premiere@Pennrose.com", "website": "https://www.pennrose.com/apartments/new-jersey/premiere-residences/", "office": "7 Livingston Ave, New Brunswick", "hours": "Mon–Fri 8:30am–5pm" },
+  "complex:10 Landing Lane": { "manager": "10 Landing Lane · Kriegman & Smith", "phone": "848-295-4787", "website": "https://www.kriegmanandsmith.com/apartments/nj/new-brunswick/10-landing-lane/" },
+  "complex:Riverside Towers": { "manager": "Riverside Towers · Morgan Properties", "phone": "833-453-3829", "website": "https://www.morgan-properties.com/apartments/nj/new-brunswick/riverside-towers/", "office": "10 Paul Robeson Blvd, New Brunswick" },
+  "complex:The Standard": { "manager": "The Standard · Landmark Properties", "website": "https://thestandardnewbrunswick.landmark-properties.com", "office": "90 New St, New Brunswick" },
+  "complex:Johnson Apartments": { "manager": "Rutgers Faculty & Staff Short-Term Housing", "phone": "(848) 445-5900", "email": "fshousing@rutgers.edu", "website": "https://ipo.rutgers.edu/fssth" },
+  "source:Premier Properties of New Brunswick (own site)": { "manager": "Premier Properties of New Brunswick", "phone": "(732) 246-7048", "website": "https://www.premierpropertiesofnewbrunswick.com", "office": "205 Easton Ave, New Brunswick" },
+  "source:Rutgers IPO - Faculty & Staff Housing": { "manager": "Rutgers Faculty & Staff Short-Term Housing", "phone": "(848) 445-5900", "email": "fshousing@rutgers.edu", "website": "https://ipo.rutgers.edu/fssth" }
+}

@@ -1,0 +1,55 @@
+<!doctype html><html><body style="margin:0">
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+window.renderTour = async (url, faceSize = 768, outW = 2048) => {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#f1efe9');
+  scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+  scene.add(new THREE.HemisphereLight(0xfff9ee, 0x82887b, 1.7));
+  const key = new THREE.DirectionalLight(0xfff0da, 1.6); key.position.set(0.5, 2, 1.5); scene.add(key);
+  const gltf = await new GLTFLoader().loadAsync(url);
+  scene.add(gltf.scene);
+  gltf.scene.traverse(o => { if (o.isMesh) { const m = Array.isArray(o.material) ? o.material : [o.material]; m.forEach(x => { x.side = THREE.DoubleSide; }); } });
+  gltf.scene.updateMatrixWorld(true);
+  const rooms = [];
+  gltf.scene.traverse(o => {
+    if (o.userData?.kind === 'room') {
+      const floor = o.getObjectByName('floor') || o;
+      const box = new THREE.Box3().setFromObject(floor);
+      const size = box.getSize(new THREE.Vector3()); const c = box.getCenter(new THREE.Vector3());
+      rooms.push({ id: o.userData.id, label: o.userData.label, center: [c.x, c.z], width: +size.x.toFixed(2), length: +size.z.toFixed(2), floorY: box.max.y });
+    }
+  });
+  // ceiling so looking up shows a ceiling, not sky
+  const all = new THREE.Box3().setFromObject(gltf.scene);
+  const ceilY = all.max.y + 0.01;
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ color: '#ecebe6', side: THREE.DoubleSide }));
+  ceil.rotation.x = Math.PI / 2; ceil.position.y = ceilY; scene.add(ceil);
+  const cubeRT = new THREE.WebGLCubeRenderTarget(faceSize, { generateMipmaps: false });
+  cubeRT.texture.colorSpace = THREE.SRGBColorSpace;
+  const cubeCam = new THREE.CubeCamera(0.05, 100, cubeRT);
+  scene.add(cubeCam);
+  const outH = outW / 2;
+  renderer.setSize(outW, outH, false);
+  const quadScene = new THREE.Scene(); const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const mat = new THREE.ShaderMaterial({ uniforms: { cube: { value: cubeRT.texture } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+    fragmentShader: 'uniform samplerCube cube; varying vec2 vUv; void main(){ float lon = (vUv.x - .5) * 6.2831853; float lat = (vUv.y - .5) * 3.1415927; vec3 d = vec3(cos(lat) * sin(lon), sin(lat), -cos(lat) * cos(lon)); gl_FragColor = textureCube(cube, vec3(-d.x, d.y, d.z)); \n#include <colorspace_fragment>\n}' });
+  quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
+  const out = [];
+  for (const room of rooms) {
+    const eye = Math.min(1.45, (ceilY - room.floorY) * 0.6);
+    cubeCam.position.set(room.center[0], room.floorY + eye, room.center[1]);
+    cubeCam.update(renderer, scene);
+    renderer.render(quadScene, quadCam);
+    out.push({ ...room, image: renderer.domElement.toDataURL('image/jpeg', 0.86) });
+  }
+  renderer.dispose();
+  return out;
+};
+window.ready = true;
+</script></body></html>

@@ -1,0 +1,107 @@
+{
+ "id": "maple-loft",
+ "title": "42 Maple Street",
+ "source": "Rendered from the sample 3D model",
+ "rooms": [
+  {
+   "id": "living-room",
+   "label": "Living room",
+   "image": "living-room.jpg",
+   "width": 5.2,
+   "length": 4.4,
+   "startU": 0.9763,
+   "links": [
+    {
+     "to": "bedroom",
+     "u": 0.9763,
+     "distance": 4.0
+    },
+    {
+     "to": "kitchen",
+     "u": 0.25,
+     "distance": 4.2
+    },
+    {
+     "to": "bathroom",
+     "u": 0.1115,
+     "distance": 4.2
+    }
+   ]
+  },
+  {
+   "id": "kitchen",
+   "label": "Kitchen",
+   "image": "kitchen.jpg",
+   "width": 3.2,
+   "length": 4.4,
+   "startU": 0.9302,
+   "links": [
+    {
+     "to": "bathroom",
+     "u": 0.9302,
+     "distance": 3.5
+    },
+    {
+     "to": "living-room",
+     "u": 0.75,
+     "distance": 4.2
+    },
+    {
+     "to": "bedroom",
+     "u": 0.8606,
+     "distance": 6.2
+    }
+   ]
+  },
+  {
+   "id": "bedroom",
+   "label": "Bedroom",
+   "image": "bedroom.jpg",
+   "width": 4,
+   "length": 3.6,
+   "startU": 0.2879,
+   "links": [
+    {
+     "to": "bathroom",
+     "u": 0.2879,
+     "distance": 3.4
+    },
+    {
+     "to": "living-room",
+     "u": 0.4763,
+     "distance": 4.0
+    },
+    {
+     "to": "kitchen",
+     "u": 0.3606,
+     "distance": 6.2
+    }
+   ]
+  },
+  {
+   "id": "bathroom",
+   "label": "Bathroom",
+   "image": "bathroom.jpg",
+   "width": 2.6,
+   "length": 2,
+   "startU": 0.7879,
+   "links": [
+    {
+     "to": "bedroom",
+     "u": 0.7879,
+     "distance": 3.4
+    },
+    {
+     "to": "kitchen",
+     "u": 0.4302,
+     "distance": 3.5
+    },
+    {
+     "to": "living-room",
+     "u": 0.6115,
+     "distance": 4.2
+    }
+   ]
+  }
+ ]
+}

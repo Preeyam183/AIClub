@@ -1,0 +1,107 @@
+{
+ "id": "college-avenue",
+ "title": "18 College Avenue",
+ "source": "Rendered from the sample 3D model",
+ "rooms": [
+  {
+   "id": "living-room",
+   "label": "Living room",
+   "image": "living-room.jpg",
+   "width": 4.2,
+   "length": 3.8,
+   "startU": 0.25,
+   "links": [
+    {
+     "to": "kitchen",
+     "u": 0.25,
+     "distance": 3.4
+    },
+    {
+     "to": "bedroom",
+     "u": 0.9819,
+     "distance": 3.5
+    },
+    {
+     "to": "bathroom",
+     "u": 0.1142,
+     "distance": 3.6
+    }
+   ]
+  },
+  {
+   "id": "kitchen",
+   "label": "Kitchenette",
+   "image": "kitchen.jpg",
+   "width": 2.6,
+   "length": 3.8,
+   "startU": 0.9445,
+   "links": [
+    {
+     "to": "bathroom",
+     "u": 0.9445,
+     "distance": 2.9
+    },
+    {
+     "to": "living-room",
+     "u": 0.75,
+     "distance": 3.4
+    },
+    {
+     "to": "bedroom",
+     "u": 0.8685,
+     "distance": 5.2
+    }
+   ]
+  },
+  {
+   "id": "bedroom",
+   "label": "Bedroom",
+   "image": "bedroom.jpg",
+   "width": 3.4,
+   "length": 3.2,
+   "startU": 0.2917,
+   "links": [
+    {
+     "to": "bathroom",
+     "u": 0.2917,
+     "distance": 2.9
+    },
+    {
+     "to": "living-room",
+     "u": 0.4819,
+     "distance": 3.5
+    },
+    {
+     "to": "kitchen",
+     "u": 0.3685,
+     "distance": 5.2
+    }
+   ]
+  },
+  {
+   "id": "bathroom",
+   "label": "Bathroom",
+   "image": "bathroom.jpg",
+   "width": 2.2,
+   "length": 1.7,
+   "startU": 0.4445,
+   "links": [
+    {
+     "to": "kitchen",
+     "u": 0.4445,
+     "distance": 2.9
+    },
+    {
+     "to": "bedroom",
+     "u": 0.7917,
+     "distance": 2.9
+    },
+    {
+     "to": "living-room",
+     "u": 0.6142,
+     "distance": 3.6
+    }
+   ]
+  }
+ ]
+}
