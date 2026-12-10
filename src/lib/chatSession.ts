@@ -4,7 +4,7 @@ import { findEmail } from './auth';
 import type { EmailLinkResult } from './auth';
 import { ALERT_DRAFT_DISCARDED, ALERT_DRAFT_EXPIRED, alertLinkSentText, bindAlertDraft, browserSessionStorage, browserStorage, claimAlertDraft, clearAlertDraft, recoverAlertAfterSignIn, saveAlertDraft } from './priceAlerts';
 import type { AlertAccount, AlertPreview, DraftClaim, ListingsStatus } from './priceAlerts';
-import { replyToRenter } from './searchChat';
+import { afterNavigation, replyToRenter } from './searchChat';
 import type { ChatReply, ChatState } from './searchChat';
 import { EdgeRequestError } from './edge';
 import { BASIC_SEARCH_NOTE, withBasicSearchFallback } from './rentalSearchApi';
@@ -52,7 +52,7 @@ export interface ChatContext {
   /** The listing open on the page, if any, for questions like "is it furnished?". */
   pageListingId?: string | null;
   /** What's switched on here, so answers about RentCheck don't promise more. Defaults to nothing. */
-  features?: Partial<Pick<HelpContext, 'demo' | 'alertEmails' | 'aiSearch'>>;
+  features?: Partial<Pick<HelpContext, 'demo' | 'alertEmails' | 'aiSearch' | 'tourUploads'>>;
 }
 
 export class ChatSession {
@@ -72,10 +72,13 @@ export class ChatSession {
   private basic: BasicSearchState = { until: 0, used: false };
   /** A message arrived that the renter should see even if the bubble was never opened (an expired alert). */
   private attention = false;
+  /** The listing open on the page when the conversation last looked, to notice the renter moving to another page. */
+  private page: string | null;
 
   constructor(context: ChatContext) {
     this.context = context;
     this.owner = context.accountId;
+    this.page = context.pageListingId ?? null;
     this.checkDraft(); // a page opened by the sign-in link may start out signed in
   }
 
@@ -100,6 +103,9 @@ export class ChatSession {
   update(context: ChatContext): 'kept' | 'reset' {
     const previous = this.owner;
     this.context = context;
+    // Moving to another page: the place discussed on the old one, and an alert question about it, don't follow.
+    const page = context.pageListingId ?? null;
+    if (page !== this.page) { this.state = afterNavigation(this.state, this.page, page); this.page = page; }
     if (context.accountId !== previous) {
       this.owner = context.accountId;
       this.claim = null;
@@ -150,7 +156,7 @@ export class ChatSession {
   recover(): boolean {
     const { listings, account, listingsStatus = 'ready' } = this.context;
     const claim = this.claim?.ownerId === this.context.accountId ? this.claim : null;
-    const turn = recoverAlertAfterSignIn(this.state.alert, this.storage, { listings, account, savingEnabled: this.savingEnabled }, listingsStatus, claim);
+    const turn = recoverAlertAfterSignIn(this.state.alert, this.storage, { listings, account, savingEnabled: this.savingEnabled, emailDelivery: Boolean(this.context.features?.alertEmails) }, listingsStatus, claim);
     if (!turn) return false;
     this.state = { ...this.state, alert: turn.alert };
     this.add({ role: 'assistant', text: turn.reply.text, reply: turn.reply });
@@ -174,9 +180,9 @@ export class ChatSession {
       const { accountId, features = {} } = this.context;
       const help: HelpContext = {
         signedIn: Boolean(accountId), email: account?.email ?? null, demo: Boolean(features.demo),
-        alertEmails: Boolean(features.alertEmails), aiSearch: Boolean(features.aiSearch && accountId),
+        alertEmails: Boolean(features.alertEmails), aiSearch: Boolean(features.aiSearch && accountId), tourUploads: Boolean(features.tourUploads),
       };
-      const turn = await replyToRenter(this.state, message, { listings, interpret, account, savingEnabled: this.savingEnabled, help, pageListingId: this.context.pageListingId ?? undefined });
+      const turn = await replyToRenter(this.state, message, { listings, interpret, account, savingEnabled: this.savingEnabled, help, pageListingId: this.context.pageListingId ?? undefined, accountId });
       if (generation !== this.view.generation) return; // the conversation was wiped while waiting
       // Keep a consented draft waiting for sign-in in this browser; drop it once the alert moves on.
       if (!saveAlertDraft(this.storage, turn.state.alert) && this.state.alert?.asked === 'signIn') clearAlertDraft(this.storage);

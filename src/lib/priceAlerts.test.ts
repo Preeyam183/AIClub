@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { demoListings } from '../data/demo';
 import { marketFixtures } from './rentalSearchFixtures';
-import { ALERT_READY_TO_SAVE, alertThreshold, ALERT_DRAFT_KEY, ALERT_DRAFT_TTL_MS, ALERT_LISTING_GONE, ALERT_NOT_SET, alertDraftReady, recoverAlertAfterSignIn, alertAccount, alertCondition, alertTriggers, bindAlertDraft, claimAlertDraft, LEGACY_ALERT_DRAFT_KEY, restoreAlertDraft, resumeAlertAfterSignIn, saveAlertDraft, cantWatchText, PREVIEW_OPTIONS } from './priceAlerts';
+import { ALERT_NO_EMAIL, ALERT_READY_TO_SAVE, alertThreshold, ALERT_DRAFT_KEY, ALERT_DRAFT_TTL_MS, ALERT_LISTING_GONE, ALERT_NOT_SET, alertDraftReady, recoverAlertAfterSignIn, alertAccount, alertCondition, alertTriggers, bindAlertDraft, claimAlertDraft, LEGACY_ALERT_DRAFT_KEY, restoreAlertDraft, resumeAlertAfterSignIn, saveAlertDraft, cantWatchText, PREVIEW_OPTIONS } from './priceAlerts';
 import type { AlertAccount, DraftClaim } from './priceAlerts';
 import { createRemoteInterpreter } from './rentalSearchApi';
 import { replyToRenter } from './searchChat';
@@ -443,7 +443,7 @@ describe('which alerts can be saved', () => {
     if (reply.kind !== 'alert-preview') throw new Error(reply.text);
     expect(reply.preview).toMatchObject({ saving: 'saveable', below: null, basis: 'total', current: 2000, email: 'renter.one@example.edu' });
     expect(alertThreshold(reply.preview)).toBe(2000);
-    expect(reply.text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE}`);
+    expect(reply.text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE} ${ALERT_NO_EMAIL}`);
     expect(reply.text).not.toMatch(/saved\./i);
   });
 
@@ -465,14 +465,14 @@ describe('which alerts can be saved', () => {
 
   it('asks a renter whose account has no verified email to sign in with one', async () => {
     const { reply } = await ask(alertAccount({ email: 'you@example.com' }), 'Notify me if 42 Maple drops below $1,900 total');
-    expect(reply.text).toBe('Here’s a preview of your price-drop alert. Alerts go to a verified email address, and this account doesn’t have one. Sign in with your email to choose where it goes. It isn’t saved yet.');
+    expect(reply.text).toBe('Here’s a preview of your price-drop alert. Alerts go to a verified email address, and this account doesn’t have one. Sign in with your email to choose where it goes. It isn’t saved yet. ' + ALERT_NO_EMAIL);
   });
 
   it('asks a signed-out renter for their email (or Google) before saving a posted listing’s alert', async () => {
     const { reply, state } = await ask(null, 'Notify me if 42 Maple drops below $1,900 total');
     expect(reply.kind === 'alert-preview' && reply.preview.saving).toBe('saveable');
     // Guests can now type their email right in the chat, instead of only signing in.
-    expect(reply.text).toBe('Here’s a preview of your price-drop alert. To save it, type your email and I’ll send a link to confirm it’s yours, or sign in with Google. It isn’t saved yet.');
+    expect(reply.text).toBe('Here’s a preview of your price-drop alert. To save it, type your email and I’ll send a link to confirm it’s yours, or sign in with Google. It isn’t saved yet. ' + ALERT_NO_EMAIL);
     expect(state.alert?.asked).toBe('signIn');
   });
 });
@@ -515,7 +515,7 @@ describe('a misspelled price-drop request after a per-bed search (local rules)',
         listings: ['2-bedroom at 130 Easton', '2-bedroom at 205 Easton Ave', '2-bedroom at 10 Landing Lane', '66 Sicard St'] },
       { text: 'Which listing should I watch?', options },
       { text: 'Which listing should I watch?', options },
-      { text: `Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE}` },
+      { text: `Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE} ${ALERT_NO_EMAIL}` },
     ]);
   });
 
@@ -531,11 +531,11 @@ describe('a misspelled price-drop request after a per-bed search (local rules)',
 
     const perBed = await chat(SEARCH, 'lmk when prioce hoes below 1000 total or per bed', options[0], 'Rent per bed');
     expect(previewOf(perBed.replies[3])).toMatchObject({ below: 1000, current: 1200, basis: 'per_bed' });
-    expect(perBed.replies[3].text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE}`);
+    expect(perBed.replies[3].text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE} ${ALERT_NO_EMAIL}`);
 
     const total = await chat(SEARCH, 'lmk when prioce hoes below 1000 total or per bed', options[0], 'Total rent');
     expect(previewOf(total.replies[3])).toMatchObject({ below: 1000, current: 2400, basis: 'total' });
-    expect(total.replies[3].text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE}`);
+    expect(total.replies[3].text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE} ${ALERT_NO_EMAIL}`);
   });
 
   it('keeps ordinary budget follow-ups as searches', async () => {

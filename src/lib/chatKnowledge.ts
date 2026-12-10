@@ -20,6 +20,8 @@ export interface HelpContext {
   alertEmails: boolean;
   /** Search text may go to Gemini (AI search switched on and the visitor signed in). */
   aiSearch: boolean;
+  /** Walkthrough videos can be uploaded for a 3D tour: the tour service is connected and uploads are switched on. */
+  tourUploads?: boolean;
 }
 
 type ByContext<T> = T | ((ctx: HelpContext) => T);

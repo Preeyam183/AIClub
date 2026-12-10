@@ -4,7 +4,7 @@ import { Bell, Heart } from 'lucide-react';
 import { errorText, useApp } from '../context/AppContext';
 import type { AlertsStatus } from '../context/AppContext';
 import type { SavedAlert } from '../lib/alertStore';
-import { amountLabel } from '../lib/priceAlerts';
+import { ALERT_EMAILS_ENABLED, amountLabel } from '../lib/priceAlerts';
 import { dateLabel } from '../lib/listings';
 import { isDemo } from '../lib/supabase';
 import type { Listing } from '../types';
@@ -26,7 +26,7 @@ export function SavedAlertsList({ alerts, status, listings, onRetry, onTurnOff }
   }
   return <section ref={section} id="price-alerts" className="saved-alerts" aria-labelledby="price-alerts-heading">
     <h2 id="price-alerts-heading"><Bell size={18} aria-hidden="true" />Price-drop alerts</h2>
-    <p className="saved-alerts-note">Email delivery isn’t enabled yet, so saved alerts don’t send anything for now.</p>
+    {!ALERT_EMAILS_ENABLED && <p className="saved-alerts-note">Email delivery isn’t enabled yet, so saved alerts don’t send anything for now.</p>}
     {status === 'error' ? <div className="error-panel" role="alert"><p>We couldn’t load your alerts.</p><button className="button secondary" onClick={onRetry}>Try again</button></div>
       : status === 'loading' ? <p className="loading-text">Loading your alerts…</p>
       : !alerts.length ? <p className="saved-alerts-empty">No price-drop alerts yet. Ask RentCheck on the Browse page to watch a place’s rent.</p>
@@ -35,7 +35,7 @@ export function SavedAlertsList({ alerts, status, listings, onRetry, onTurnOff }
         return <li key={alert.id}>
           <div>
             {listing ? <Link to={`/listings/${listing.id}`}>{listing.title}</Link> : <strong>A place that’s no longer available</strong>}
-            <span>{`Email when the listed rent drops below ${amountLabel(alert.threshold, alert.basis)}`}</span>
+            <span>{`${ALERT_EMAILS_ENABLED ? 'Email' : 'Alert'} when the listed rent drops below ${amountLabel(alert.threshold, alert.basis)}`}</span>
             <span className="saved-alert-date">{`Saved ${dateLabel(alert.created_at)}`}</span>
           </div>
           <button type="button" className="button secondary" disabled={turningOff === alert.id} onClick={() => void turnOff(alert.id)}

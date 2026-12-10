@@ -1,3 +1,4 @@
+import { isCurrentListingReference } from './chatContext';
 import type { Listing } from '../types';
 import { isPostedListing } from './alertStore';
 import { money } from './listings';
@@ -24,6 +25,8 @@ export interface AlertDraft {
   listingId?: string; below?: number; basis?: RentBasis; consented: boolean;
   /** The renter gave an impossible price ("below $50", "below -900"): ask for one instead of watching any drop. */
   invalid?: InvalidAmount;
+  /** "Change my alert to $1,700": the preview says saving replaces the alert already kept for this listing. */
+  update?: boolean;
 }
 
 export interface AlertPreview {
@@ -41,6 +44,8 @@ export interface AlertPreview {
    * isn't connected (demo mode).
    */
   saving: 'saveable' | 'market' | 'off';
+  /** Price-drop emails are being sent (the worker is deployed and scheduled). When false, an alert only records the price. */
+  emails: boolean;
 }
 
 export type AlertStep = 'listing' | 'consent' | 'basis' | 'roomPrice' | 'threshold' | 'signIn';
@@ -50,23 +55,42 @@ export type AlertReply =
   | { kind: 'alert-preview'; text: string; preview: AlertPreview };
 export interface AlertState { draft: AlertDraft; asked: AlertStep; reply: AlertReply; choices?: { label: string; id: string }[] }
 export interface AlertTurn { alert?: AlertState; reply: AlertReply }
-export interface AlertDeps { listings: Listing[]; shownIds?: string[]; account?: AlertAccount | null; savingEnabled?: boolean }
+export interface AlertDeps {
+  listings: Listing[]; shownIds?: string[]; account?: AlertAccount | null; savingEnabled?: boolean;
+  /** The listing the renter is looking at (the open page, or the one just discussed): "this apartment" means it. */
+  focusId?: string;
+  /** Alert emails are being sent. Unset means they aren't, and nothing says otherwise. */
+  emailDelivery?: boolean;
+  /** The basis of the search budget on screen. Used only for results the renter is looking at, never for the open page's listing. */
+  searchBasis?: RentBasis;
+}
+
+/** Set VITE_ALERT_EMAILS_ENABLED=true only once the alert worker really sends email. */
+export const ALERT_EMAILS_ENABLED = import.meta.env.VITE_ALERT_EMAILS_ENABLED === 'true';
 
 export const ALERT_NOT_SET = 'It isn’t set yet, because saving alerts isn’t connected.';
 export const ALERT_MARKET_ONLY = 'It stays a preview: this listing comes from another site and its price isn’t refreshed automatically yet, so RentCheck can’t watch it.';
 export const ALERT_READY_TO_SAVE = 'It isn’t saved yet. Check the details, then save it.';
+export const ALERT_NO_EMAIL = 'Email delivery isn’t switched on yet, so you won’t get an email when the rent drops.';
+/** Saving is an upsert on (account, listing), so a changed price replaces the alert rather than adding a second. */
+const REPLACES_ALERT = ' Saving it replaces any alert you already have for this listing.';
 export const ALERT_SAVED = 'Alert saved. Email delivery isn’t enabled yet.';
+/** What a successful save says. Promises an email only where emails are really sent. */
+export const alertSavedText = (emails: boolean) => emails ? 'Alert saved. We’ll email you if the listed rent drops.' : ALERT_SAVED;
 
 /** What a preview says about saving. Never claims it's saved: that only comes from a successful save. */
-export function previewStatus(preview: Pick<AlertPreview, 'saving' | 'email'>): string {
+export function previewStatus(preview: Pick<AlertPreview, 'saving' | 'email' | 'emails'>): string {
   if (preview.saving === 'off') return ALERT_NOT_SET;
   if (preview.saving === 'market') return ALERT_MARKET_ONLY;
-  return preview.email ? ALERT_READY_TO_SAVE : 'It isn’t saved yet.';
+  const status = preview.email ? ALERT_READY_TO_SAVE : 'It isn’t saved yet.';
+  return preview.emails ? status : `${status} ${ALERT_NO_EMAIL}`;
 }
 
 /** The threshold a save writes. "Any drop" uses today's listed price as the baseline; "below" is strict. */
 export const alertThreshold = (preview: Pick<AlertPreview, 'below' | 'current'>) => preview.below ?? preview.current;
 export const ALERT_OPTIONS = ['Yes, email me', 'No thanks'];
+/** Saving works but no email is sent: consent is to an alert that is recorded, not to being emailed. */
+export const ALERT_NO_EMAIL_OPTIONS = ['Yes, set the alert', 'No thanks'];
 /** Where saving alerts isn't connected (demo mode), nothing is emailed, so consent is to a preview only. */
 export const PREVIEW_OPTIONS = ['Yes, show the preview', 'No thanks'];
 export const ROOM_PRICE_OPTIONS = ['Yes, track per bed', 'No thanks'];
@@ -96,7 +120,9 @@ function findListingsByReference(listings: Listing[], reference: string): Listin
     const fields = [listing.address, listing.title].map(value => ` ${normalizePlace(value)} `);
     const street = streetAddress(listing.address);
     // Either the listing contains what they said ("66 sicard"), or what they said contains the street address.
-    return fields.some(field => field.includes(` ${meaningful.join(' ')} `)) || (/\d/.test(street) && padded.includes(` ${street} `));
+    // Common words ("a", "not", "one") are left out of the loose match but kept for the exact one, so a title like
+    // "TEST ONLY – Not a real address" or "One Spring Street" still matches itself.
+    return fields.some(field => field.includes(` ${meaningful.join(' ')} `) || field.includes(padded)) || (/\d/.test(street) && padded.includes(` ${street} `));
   });
   return [...new Map(matches.map(listing => [listing.id, listing])).values()];
 }
@@ -141,7 +167,9 @@ function advance(draft: AlertDraft, deps: AlertDeps): AlertTurn {
   if (!listing) return askListing({ ...draft, listingId: undefined }, []);
   if (!canWatch(listing, deps)) return cantWatch([listing]);
   if (!draft.consented) {
-    return deps.savingEnabled
+    return deps.savingEnabled && !deps.emailDelivery
+      ? ask(draft, 'consent', { kind: 'question', text: `Want me to set up a price-drop alert for ${listingName(listing)}? Email delivery isn’t switched on yet, so you won’t be emailed automatically.`, options: ALERT_NO_EMAIL_OPTIONS })
+      : deps.savingEnabled
       ? ask(draft, 'consent', { kind: 'question', text: `Want me to email you if the listed rent for ${listingName(listing)} drops?`, options: ALERT_OPTIONS })
       : ask(draft, 'consent', { kind: 'question', text: `Want to see a price-drop alert preview for ${listingName(listing)}? Saving alerts isn’t connected here, so nothing will be sent.`, options: PREVIEW_OPTIONS });
   }
@@ -160,7 +188,9 @@ function advance(draft: AlertDraft, deps: AlertDeps): AlertTurn {
     }
     basis = 'total';
   } else if (!basis) {
-    if (draft.below === undefined || price.perBed === price.monthly) basis = 'total';
+    // A posted listing stores its total monthly rent. With no basis stated, a price above what one bed costs now can only be
+    // a total (as a per-bed price it would be a rise, not a drop), so asking would be needless; only a price that fits both readings is asked about.
+    if (draft.below === undefined || price.perBed === price.monthly || draft.below > price.perBed) basis = 'total';
     else return ask(draft, 'basis', { kind: 'question', text: `Is ${money(draft.below)} the total rent or rent per bed for ${listingName(listing)}?`, options: ['Total rent', 'Rent per bed'] });
   }
   const current = (basis === 'per_bed' ? price.perBed : price.monthly)!;
@@ -174,33 +204,41 @@ function advance(draft: AlertDraft, deps: AlertDeps): AlertTurn {
   }
   const email = deps.account?.emailVerified ? deps.account.email : null;
   const saving = !deps.savingEnabled ? 'off' : isPostedListing(listing) ? 'saveable' : 'market';
-  const preview: AlertPreview = { listing, price, basis, below: draft.below ?? null, current, email, saving };
+  const preview: AlertPreview = { listing, price, basis, below: draft.below ?? null, current, email, saving, emails: Boolean(deps.emailDelivery) };
   // A market listing stays a preview whoever is signed in, so there's nothing to sign in for.
   if (email || saving === 'market') {
-    return { reply: { kind: 'alert-preview', preview, text: `Here’s a preview of your price-drop alert. ${previewStatus(preview)}` } };
+    return { reply: { kind: 'alert-preview', preview, text: `Here’s a preview of your ${draft.update ? 'updated ' : ''}price-drop alert.${draft.update ? REPLACES_ALERT : ''} ${previewStatus(preview)}` } };
   }
   // Without saving (demo mode) nothing is emailed, so the reply doesn't ask for an address to email.
   const signIn = saving === 'off' ? '' : deps.account ? 'Alerts go to a verified email address, and this account doesn’t have one. Sign in with your email to choose where it goes. ' : `${ALERT_EMAIL_PROMPT} `;
-  return ask({ ...draft, basis }, 'signIn', { kind: 'alert-preview', preview, text: `Here’s a preview of your price-drop alert. ${signIn}${previewStatus(preview)}` });
+  return ask({ ...draft, basis }, 'signIn', { kind: 'alert-preview', preview, text: `Here’s a preview of your ${draft.update ? 'updated ' : ''}price-drop alert.${draft.update ? REPLACES_ALERT : ''} ${signIn}${previewStatus(preview)}` });
 }
 
 /** Starts an alert. `invalid` is an impossible price the renter gave, which is asked about rather than dropped. */
 export function startAlert(request: AlertRequest, deps: AlertDeps, invalid?: InvalidAmount): AlertTurn {
-  const draft: AlertDraft = { consented: request.kind === 'request', below: invalid ? undefined : request.below, basis: request.basis, ...(invalid ? { invalid } : {}) };
+  // "This property" points at the open listing; only a real name can pick another one.
+  const named = request.listing && !isCurrentListingReference(request.listing) ? request.listing : undefined;
   const shown = (deps.shownIds ?? []).map(id => deps.listings.find(listing => listing.id === id)).filter((listing): listing is Listing => Boolean(listing));
-  let candidates = shown;
-  if (request.listing) {
-    candidates = findListingsByReference(deps.listings, request.listing);
+  // The open (or just discussed) listing, unless the renter named another one.
+  const focus = named ? undefined : deps.listings.find(listing => listing.id === deps.focusId);
+  let candidates = focus ? [focus] : shown;
+  if (named) {
+    candidates = findListingsByReference(deps.listings, named);
     const onScreen = candidates.filter(listing => deps.shownIds?.includes(listing.id));
     if (candidates.length > 1 && onScreen.length === 1) candidates = onScreen;
   }
+  // A price with no basis follows the search on screen only for results from it, not for the open page or a named place:
+  // a search budget and an alert's price are different things.
+  const fromSearch = !focus && !named;
+  const basis = request.basis ?? (fromSearch && !request.basisOpen && request.below !== undefined ? deps.searchBasis : undefined);
+  const draft: AlertDraft = { consented: request.kind === 'request', below: invalid ? undefined : request.below, basis, ...(request.update ? { update: true } : {}), ...(invalid ? { invalid } : {}) };
   // Only listings RentCheck can watch are offered; if none can be, say so instead of offering an email.
   const watchable = candidates.filter(listing => canWatch(listing, deps));
   if (candidates.length && !watchable.length) return cantWatch(candidates);
   // A named listing, or the only one on screen, goes straight ahead; otherwise the renter picks.
-  if (watchable.length === 1 && (candidates.length === 1 || request.listing)) return advance({ ...draft, listingId: watchable[0].id }, deps);
+  if (watchable.length === 1 && (candidates.length === 1 || named || focus)) return advance({ ...draft, listingId: watchable[0].id }, deps);
   if (watchable.length) return askListing(draft, watchable);
-  return askListing(draft, [], request.listing ? `I couldn’t find a listing matching “${request.listing}”. ${WHICH_LISTING}` : WHICH_LISTING);
+  return askListing(draft, [], named ? `I couldn’t find a listing matching “${named}”. ${WHICH_LISTING}` : WHICH_LISTING);
 }
 
 /** Handles a message while an alert question is open. Null means it wasn't an answer: search as usual. */
@@ -215,7 +253,7 @@ export function continueAlert(alert: AlertState, parsed: ParsedSearch, message: 
   const { draft } = alert;
   switch (alert.asked) {
     case 'consent':
-      if (parsed.answer === 'yes' || bare === PREVIEW_OPTIONS[0].toLowerCase()) return advance({ ...draft, consented: true }, deps);
+      if (parsed.answer === 'yes' || bare === PREVIEW_OPTIONS[0].toLowerCase() || bare === ALERT_NO_EMAIL_OPTIONS[0].toLowerCase()) return advance({ ...draft, consented: true }, deps);
       return nothingElse ? repeat() : null;
     case 'listing': {
       const choice = alert.choices?.find(item => item.label.toLowerCase() === bare);

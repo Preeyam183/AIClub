@@ -10,7 +10,7 @@ import { useCatalog } from '../lib/useCatalog';
 import { AuthModal } from './AuthModal';
 import { AskRentCheck } from './AskRentCheck';
 import { useIsAdmin } from '../lib/adminStore';
-import { alertAccount, alertThreshold, bindAlertDraft, bindAlertDraftForGoogle, browserSessionStorage, browserStorage, hasWaitingAlertDraft } from '../lib/priceAlerts';
+import { ALERT_EMAILS_ENABLED, alertAccount, alertThreshold, bindAlertDraft, bindAlertDraftForGoogle, browserSessionStorage, browserStorage, hasWaitingAlertDraft } from '../lib/priceAlerts';
 import { dateLabel, money } from '../lib/listings';
 
 function Brand() {
@@ -155,7 +155,9 @@ function Notifications() {
       const listing = listings.find(item => item.id === alert.listing_id);
       return { id: `alert:${alert.id}`, when: alert.created_at, kind: 'alert' as const, to: '/saved#price-alerts',
         title: `Watching ${listing?.address || listing?.title || 'a listing'}`,
-        body: `We’ll email you if it drops below ${money(alert.threshold)}${alert.basis === 'per_bed' ? ' per bed' : ''}.` };
+        body: ALERT_EMAILS_ENABLED
+          ? `We’ll email you if it drops below ${money(alert.threshold)}${alert.basis === 'per_bed' ? ' per bed' : ''}.`
+          : `Watching for a drop below ${money(alert.threshold)}${alert.basis === 'per_bed' ? ' per bed' : ''}. Email delivery isn’t enabled yet, so you won’t be emailed.` };
     });
     return [...received, ...watching].sort((a, b) => b.when.localeCompare(a.when));
   }, [user, listings, inquiries, alerts]);
@@ -182,7 +184,7 @@ function Notifications() {
 }
 
 /** The listing a detail page shows, as the chat's listings name it (imported ones are "source:id"). */
-function pageListingId(pathname: string): string | null {
+export function pageListingId(pathname: string): string | null {
   const imported = pathname.match(/^\/listings\/imported\/([^/]+)\/([^/]+)$/);
   if (imported) return `${decodeURIComponent(imported[1])}:${decodeURIComponent(imported[2])}`;
   const posted = pathname.match(/^\/listings\/([^/]+)$/);

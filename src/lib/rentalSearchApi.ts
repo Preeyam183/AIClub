@@ -70,6 +70,9 @@ export function sanitizeParsedSearch(raw: unknown): ParsedSearch | null {
     if (raw[flag] === undefined) continue;
     if (typeof raw[flag] !== 'boolean') return null;
     if (raw[flag]) search[flag] = true;
+    // An explicit false on a preference is the renter dropping it ("pets aren't a requirement anymore"), which is
+    // different from leaving it out. It's kept so the merge can clear the filter the earlier search set.
+    else if (flag === 'furnished' || flag === 'pets') search[flag] = false;
   }
   return search;
 }

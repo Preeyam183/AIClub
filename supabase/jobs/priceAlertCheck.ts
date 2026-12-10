@@ -187,6 +187,16 @@ export const SAFE_RETRY_WINDOW_MS = 23 * 60 * 60_000;
 export interface DeliveryScope { listingId: string; email: string }
 const scopeParams = (scope?: DeliveryScope) => [scope?.listingId ?? null, scope?.email ?? null];
 
+/**
+ * How many alerts are due right now, by the same query the worker uses. A select: it records and sends
+ * nothing, so it is safe for a connectivity check. Counts only; no address or ID leaves it.
+ */
+export async function countDueAlerts(query: Query, scope?: DeliveryScope): Promise<number> {
+  // $3 (one alert) and $4 (a limit) are null: no restriction beyond the scope.
+  const { rows } = await query<{ due: number | string }>(`select count(*) as due from (${DUE_ALERTS}) due_alerts`, [...scopeParams(scope), null, null]);
+  return Number(rows[0]?.due ?? 0);
+}
+
 export interface DispatchResult {
   accepted: PriceDropEmail[];
   retrying: { alertId: string; code: string; nextAttemptAt: Date }[];

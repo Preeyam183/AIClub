@@ -4,8 +4,8 @@ import { Link } from 'react-router-dom';
 import { Bell, Search, Send, X } from 'lucide-react';
 import type { Listing } from '../types';
 import { sourceLink } from '../lib/catalog';
-import { matchSummary, priceLabel } from '../lib/rentalSearch';
-import { ALERT_SAVED, alertCondition } from '../lib/priceAlerts';
+import { listingName, matchSummary, priceLabel } from '../lib/rentalSearch';
+import { ALERT_NO_EMAIL, alertCondition, alertSavedText } from '../lib/priceAlerts';
 import type { AlertAccount, AlertPreview, ListingsStatus } from '../lib/priceAlerts';
 import type { AlertSaveState, ChatSession } from '../lib/chatSession';
 
@@ -13,19 +13,22 @@ export const GREETING = 'Hi! What kind of place are you looking for?';
 // Each of these returns listings from the bundled data (checked in rentalSearch.test.ts).
 export const EXAMPLES = ['Two bedrooms near College Ave up to $1,200 per bed', 'Studio near College Ave under $1,500', 'A room near College Ave under $900'];
 
-function SearchListingLink({ listing }: { listing: Listing }) {
-  if (!listing.source) return <Link to={`/listings/${listing.id}`}>{listing.title}</Link>;
+/** `byAddress`: name a place posted on RentCheck by its street address, not a generic title like "2 bedroom apartment". */
+function SearchListingLink({ listing, byAddress = false }: { listing: Listing; byAddress?: boolean }) {
+  const name = byAddress ? listingName(listing) || listing.title : listing.title;
+  if (!listing.source) return <Link to={`/listings/${listing.id}`}>{name}</Link>;
   const href = sourceLink(listing.source.url);
-  return href ? <a href={href} target="_blank" rel="noopener noreferrer">{listing.title}</a> : <span>{listing.title}</span>;
+  return href ? <a href={href} target="_blank" rel="noopener noreferrer">{name}</a> : <span>{name}</span>;
 }
 
 function previewStatusLine(preview: AlertPreview, save: AlertSaveState) {
-  if (save.status === 'saved') return ALERT_SAVED;
+  if (save.status === 'saved') return alertSavedText(preview.emails);
   if (preview.saving === 'off') return 'Not set: saving alerts isn’t connected yet.';
   if (preview.saving === 'market') return 'Not set: alerts for listings from other sites stay in preview until their prices refresh from the source.';
   if (!preview.email) return 'Not saved yet. Confirm your email to save it.';
   if (save.status === 'error') return save.error ?? 'Couldn’t save the alert. Please try again.';
-  return save.status === 'saving' ? 'Saving…' : 'Not saved yet.';
+  if (save.status === 'saving') return 'Saving…';
+  return preview.emails ? 'Not saved yet.' : `Not saved yet. ${ALERT_NO_EMAIL}`;
 }
 
 /**
@@ -39,11 +42,13 @@ export function AlertPreviewCard({ preview, onSignIn, save = { status: 'idle' },
   const canSave = preview.saving === 'saveable' && Boolean(preview.email) && Boolean(onSave) && !saved;
   return <section className={`alert-preview${saved ? ' is-saved' : ''}`} aria-label={saved ? 'Saved price-drop alert' : 'Price-drop alert preview'}>
     <p className="alert-preview-label"><Bell size={13} aria-hidden="true" />{`Price-drop alert · ${saved ? 'Saved' : 'Preview'}`}</p>
-    <SearchListingLink listing={preview.listing} />
+    <SearchListingLink listing={preview.listing} byAddress />
     <dl>
       <div><dt>Listed now</dt><dd>{priceLabel(preview.price)}</dd></div>
-      <div><dt>Email when</dt><dd>{alertCondition(preview)}</dd></div>
-      <div><dt>Send to</dt><dd>{preview.email ?? 'Your verified email, after you sign in'}</dd></div>
+      <div><dt>{preview.emails ? 'Email when' : 'Alert when'}</dt><dd>{alertCondition(preview)}</dd></div>
+      {preview.emails
+        ? <div><dt>Send to</dt><dd>{preview.email ?? 'Your verified email, after you sign in'}</dd></div>
+        : <div><dt>Email</dt><dd>{`Not sent: email delivery isn’t switched on yet${preview.email ? ` (your verified address: ${preview.email})` : ''}`}</dd></div>}
     </dl>
     <p className={`alert-preview-status${save.status === 'error' ? ' is-error' : ''}`} role={save.status === 'error' ? 'alert' : 'status'}>{previewStatusLine(preview, save)}</p>
     {canSave && <button type="button" className="button primary alert-preview-save" disabled={save.status === 'saving'} onClick={onSave}>

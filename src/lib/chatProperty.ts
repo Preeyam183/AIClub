@@ -9,14 +9,18 @@ import { answerQuestion, isSpatialQuestion } from './assistant';
 import { money } from './listings';
 import { listingName, normalizePlace } from './rentalSearch';
 import { normalise } from './chatKnowledge';
+import { POINTS_AT_LISTING } from './chatContext';
 import { CAMPUSES, locate, walkMinutes } from './geo';
 
 /** A listing fact someone can ask about. */
-const FACT = /\b(?:pets?|dogs?|cats?|pet[- ]friendly|furnish(?:ed|ing)?|furniture|laundry|washer|dryer|parking|park|utilit(?:y|ies)|available|availability|move[- ]?in|lease|price|rent|cost|how much|per (?:bed|person|room)|split|fair|deal|overpriced|legit(?:imate)?|scam|trust(?:worthy)?|reliable|source|address|where|located|location|neighbou?rhood|campus|bus(?:es)?|shuttle|transit|walk(?:ing)?|far|distance|close|bed(?:room)?s|bath(?:room)?s|square f(?:ee|oo)t|sq ?ft|size|big|ac|a\/c|air[- ]condition(?:ing|ed)?|dishwasher|gym|elevator|balcony)\b/;
+const FACT = /\b(?:pets?|dogs?|cats?|pet[- ]friendly|furnish(?:ed|ing)?|furniture|laundry|washer|dryer|parking|park|utilit(?:y|ies)|available|availability|move[- ]?in|lease|price|rent|cost|how much|per (?:bed|person|room)|split|fair|deal|overpriced|underpriced|worth|competitive|reasonabl[ey]|market rate|legit(?:imate)?|scam|trust(?:worthy)?|reliable|source|address|where|located|location|neighbou?rhood|campus|bus(?:es)?|shuttle|transit|walk(?:ing)?|far|distance|close|bed(?:room)?s|bath(?:room)?s|square f(?:ee|oo)t|sq ?ft|size|big|ac|a\/c|air[- ]condition(?:ing|ed)?|dishwasher|gym|elevator|balcony)\b/;
 /** Facts specific enough that a question about them can only be about a place, even without naming one. */
 const PLACE_ONLY_FACT = /\b(?:pets?|dogs?|cats?|pet[- ]friendly|furnished|laundry|washer|dryer|parking|utilit(?:y|ies)|move[- ]?in|bus(?:es)?|shuttle|how far|walking distance|dishwasher|elevator|balcony|air[- ]condition(?:ing|ed)?)\b/;
 const QUESTION = /\?\s*$|^(?:is|isn't|does|doesn't|do|are|can|could|will|would|how|what|what's|where|when|which|tell me|any|has|have)\b/;
-const POINTER = /\b(?:it|its|it's|this|that|these|those|they|them|the (?:place|one|listing|apartment|unit|house|room))\b/;
+const POINTER = POINTS_AT_LISTING;
+/** "My" listing, only when the question judges its price: "how do I change my listing's price?" is a how-to, not this. */
+const MINE = /\bmy (?:own )?(?:listing|listed (?:place|apartment|room|property)|asking (?:rent|price)|rental listing|sublease)\b/;
+const JUDGES_PRICE = /\b(?:competitive|reasonabl[ey]|overpriced|underpriced|too (?:high|low|much|expensive|cheap)|fair|market (?:rate|price)|worth|compare[ds]?)\b/;
 const POINTER_ONE = /\b(?:the (?:first|second|third|last) one|this one|that one)\b/;
 const ALERT_WORDS = /\b(?:alert|notify|notification|ping|heads up|let me know|email me|text me|tell me (?:if|when|whenever)|watch|keep an eye|drops?|goes? (?:down|under|below)|gets? cheaper|price changes?)\b/;
 const NOT_A_PLACE = /\b(?:this|the) (?:site|app|website|platform|chat|bot|tool|search)\b|\brent ?check\b/;
@@ -51,6 +55,8 @@ export type PropertyTarget =
   | { kind: 'one'; listing: Listing }
   | { kind: 'choose'; listings: Listing[] }
   | { kind: 'which' }
+  /** "Is my asking rent competitive?" from an account with no listing posted on RentCheck. */
+  | { kind: 'none-owned' }
   /** "Are any of them pet friendly?": one amenity across the places just shown (none shown: `listings` is empty). */
   | { kind: 'across'; listings: Listing[]; feature: ListedFeature };
 
@@ -86,7 +92,7 @@ export function answerAcross(listings: Listing[], feature: ListedFeature): strin
  * only one shown, or a choice to ask about. `searchCriteria` says the message also reads as a search
  * ("how much is a studio?"); without a named or pointed-to place, it then is one.
  */
-export function propertyTarget(message: string, listings: Listing[], { shownIds = [], focusId, searchCriteria = false }: { shownIds?: string[]; focusId?: string; searchCriteria?: boolean } = {}): PropertyTarget | null {
+export function propertyTarget(message: string, listings: Listing[], { shownIds = [], focusId, searchCriteria = false, ownedIds }: { shownIds?: string[]; focusId?: string; searchCriteria?: boolean; /** Listings the signed-in account posted, so "my listing" can be told from anyone else's. */ ownedIds?: string[] } = {}): PropertyTarget | null {
   const text = normalise(message);
   if (!FACT.test(text) || NOT_A_PLACE.test(text)) return null;
   const asking = QUESTION.test(text) || /\b(?:tell me (?:more )?about|more about|details (?:of|for|on))\b/.test(text);
@@ -95,6 +101,14 @@ export function propertyTarget(message: string, listings: Listing[], { shownIds 
   const named = listingsNamedIn(listings, message);
   if (named.length) {
     return named.length === 1 ? { kind: 'one', listing: named[0] } : { kind: 'choose', listings: named.slice(0, 5) };
+  }
+  if (MINE.test(text) && JUDGES_PRICE.test(text)) {
+    // Only the account's own listings: the open page counts when it's theirs, otherwise their only one, otherwise they choose.
+    const own = (ownedIds ?? []).map(id => listings.find(listing => listing.id === id)).filter((listing): listing is Listing => Boolean(listing));
+    const open = own.find(listing => listing.id === focusId);
+    if (open) return { kind: 'one', listing: open };
+    if (own.length === 1) return { kind: 'one', listing: own[0] };
+    return own.length ? { kind: 'choose', listings: own.slice(0, 5) } : { kind: 'none-owned' };
   }
   const shown = shownIds.map(id => listings.find(listing => listing.id === id)).filter((listing): listing is Listing => Boolean(listing));
   const index = ordinalIn(text, shown.length);

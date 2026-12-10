@@ -55,38 +55,26 @@ describe('feature entries', () => {
 });
 
 describe('features still being built by the team', () => {
-  const unfinished = FEATURES.filter(entry => entry.status === 'in-development');
+  // Listing creation, photos, subleases and tours are live now; the "in-development" wording stays
+  // available for the next unfinished feature, so it is tested on a stand-in entry.
+  const standIn: FeatureEntry = {
+    id: 'stand-in', name: 'Saved searches', topic: 'platform', status: 'in-development',
+    intents: [/\bsaved searches\b/], examples: ['How do saved searches work?'],
+    meanwhile: { text: 'Saved places are in Saved.', links: [{ label: 'Saved', to: ROUTES.saved }] },
+  };
 
-  it('include listing a place, the listing form, photos, 3D tours and subleases', () => {
-    expect(unfinished.map(entry => entry.id).sort()).toEqual(['lister-info', 'lister-list', 'lister-photos', 'lister-sublease', 'lister-tour']);
+  it('no longer lists any listing, photo, sublease or tour feature as unfinished', () => {
+    expect(FEATURES.filter(entry => entry.status === 'in-development').map(entry => entry.id)).toEqual([]);
+    for (const id of ['lister-list', 'lister-info', 'lister-photos', 'lister-sublease', 'lister-tour', 'lister-tour-360']) {
+      expect(FEATURES.find(entry => entry.id === id)?.status, id).toBe('available');
+    }
   });
 
-  it.each([
-    ['How do I list my apartment?', 'Listing a place'],
-    ['How do I upload photographs?', 'Uploading listing photos'],
-    ['How do I add a 3D tour?', 'Adding a 3D tour to a listing'],
-    ['How do I post a sublease?', 'Posting a sublease'],
-    ['What information do I need to provide to list my place?', 'The listing form'],
-  ])('recognise “%s” without inventing steps or linking to the unfinished page', (question, name) => {
-    const answer = findHelp(question, GUEST)!;
+  it('recognises an unfinished feature without inventing steps or linking to it', () => {
+    const answer = findHelp('How do saved searches work?', GUEST, undefined, [standIn])!;
     expect(answer.status).toBe('in-development');
-    expect(answer.text).toContain(`${name} is still being finished by the RentCheck team, so I can’t give you steps for it yet.`);
-    expect(answer.text).not.toMatch(/\b(?:Publish|JPG|PNG|MB|MP4|MOV|Walkthrough|Choose List a place)\b/);
-    expect(answer.links.map(link => link.to)).not.toContain(ROUTES.newListing);
-  });
-
-  it('carry no instructions until a teammate writes them', () => {
-    for (const entry of unfinished) expect(entry.instructions, entry.id).toBeUndefined();
-  });
-
-  it('become available by editing the entry alone, with no change to the chat', () => {
-    const photos = FEATURES.find(entry => entry.id === 'lister-photos')!;
-    const finished: FeatureEntry = { ...photos, status: 'available', instructions: 'Add photos in the Photos step.', links: [{ label: 'List a place', to: ROUTES.newListing }] };
-    const features = FEATURES.map(entry => entry.id === photos.id ? finished : entry);
-    expect(findHelp('How do I upload photographs?', SIGNED_IN, undefined, features)).toEqual({
-      id: 'lister-photos', topic: 'lister', status: 'available', text: 'Add photos in the Photos step.', links: [{ label: 'List a place', to: '/listings/new' }],
-    });
-    expect(findHelp('How do I upload photographs?', GUEST, undefined, features)!.text).toBe('You’ll need to sign in first (Log in or Sign up, top right). Add photos in the Photos step.');
+    expect(answer.text).toContain('Saved searches is still being finished by the RentCheck team, so I can’t give you steps for it yet.');
+    expect(answer.links).toEqual([{ label: 'Saved', to: ROUTES.saved }]);
   });
 });
 
@@ -157,10 +145,5 @@ describe('the redesigned navigation', () => {
   it('names Map search, Properties and Trust tiers as the sidebar does', () => {
     expect(findHelp('where is the map view?', GUEST_CTX)!.links).toEqual([{ label: 'Map search', to: '/' }, { label: 'Properties', to: '/?view=list' }]);
     expect(findHelp('how do I avoid scams?', GUEST_CTX)!.links).toEqual([{ label: 'Trust tiers', to: '/sources' }]);
-  });
-  it('still says listing creation, photos and tours are being finished', () => {
-    for (const question of ['How do I list my apartment?', 'How do I upload photos?', 'How do I add a 3D tour to my listing?']) {
-      expect(findHelp(question, SIGNED_IN), question).toMatchObject({ status: 'in-development' });
-    }
   });
 });

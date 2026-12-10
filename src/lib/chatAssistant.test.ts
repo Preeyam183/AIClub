@@ -92,7 +92,7 @@ describe('renters asking about a listing', () => {
 
   it('never shares an owner’s contact details', async () => {
     const { last } = await converse(['What’s the landlord’s phone number for 42 Maple Street?']);
-    expect(last.text).toMatch(/^RentCheck doesn’t share owners’ email addresses or phone numbers\./);
+    expect(last.text).toMatch(/^I don’t read out anyone’s phone number or email\./);
     expect(last.text).not.toContain('Alex');
   });
 });
@@ -158,7 +158,8 @@ describe('switching topics', () => {
 
   it('follows up on the topic just answered', async () => {
     const { last } = await converse(['How do I list my apartment?', 'What information do I need to provide?']);
-    expect(last.text).toBe('The listing form is still being finished by the RentCheck team, so I can’t give you steps for it yet.');
+    expect(last.text).toContain('a title (at least 5 characters)');
+    expect(last.text).toContain('at least one photo');
   });
 });
 
@@ -172,10 +173,6 @@ describe('listers', () => {
     expect(answerOf(last)).toEqual({ kind: 'answer', text: steps, links: [{ label: 'My listings', to: '/my-listings' }] });
   });
 
-  it('says listing a place, photos and 3D tours are still being built', async () => {
-    const { replies } = await converse(['How do I list my apartment?', 'How do I upload photographs?', 'How do I add a 3D tour?', 'How do I post a sublease?']);
-    for (const reply of replies) expect(reply.text).toContain('is still being finished by the RentCheck team, so I can’t give you steps for it yet.');
-  });
 });
 
 describe('guests and signed-in renters', () => {

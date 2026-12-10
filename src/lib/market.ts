@@ -84,7 +84,8 @@ export function toRow(entry: CatalogEntry, pool: ImportedListing[], now: Date): 
     const campus = at ? nearestCampus(at) : null;
     const beds = listing.beds >= 0 ? listing.beds : null;
     // A single/double/triple room is priced per person, so compare it to per-room rents, not whole units.
-    const room = /room/i.test(readMeta(listing).unitType);
+    // \b so "2-bedroom apartment" ("bedroom" contains "room") isn't mistaken for a room.
+    const room = /\broom\b/i.test(readMeta(listing).unitType);
     return {
       key: `landlord:${listing.id}`, kind: 'landlord', id: listing.id, href: `/listings/${listing.id}`,
       title: listing.title, address: listing.address || listing.title, area: listing.neighborhood || listing.city,

@@ -101,8 +101,9 @@ function draftFromCriteria({ budget, ...rest }: SearchCriteria, pendingRent?: nu
   return defined({ ...rest, maxRent: budget?.max ?? pendingRent, rentBasis: budget?.basis, under: budget ? budget.under : pendingUnder });
 }
 
-function criteriaOf({ maxRent, rentBasis, under, ...rest }: Draft): SearchCriteria {
-  return defined({ ...rest, budget: maxRent !== undefined && rentBasis ? { max: maxRent, basis: rentBasis, ...(under ? { under: true } : {}) } : undefined });
+/** A preference said as `false` ("pets aren't a requirement anymore") has done its work by clearing the earlier filter: it isn't a filter itself. */
+function criteriaOf({ maxRent, rentBasis, under, furnished, pets, ...rest }: Draft): SearchCriteria {
+  return defined({ ...rest, ...(furnished ? { furnished } : {}), ...(pets ? { pets } : {}), budget: maxRent !== undefined && rentBasis ? { max: maxRent, basis: rentBasis, ...(under ? { under: true } : {}) } : undefined });
 }
 
 function resultsReply(listings: Listing[], criteria: SearchCriteria, cheapestOnly = false): ChatReply {
@@ -172,7 +173,20 @@ function searchState(state: ChatState, criteria: SearchCriteria, reply: ChatRepl
 /** The filters a parsed message sets for a search (not flags like "furnished", which also describe a place). */
 const searchesFor = (parsed: ParsedSearch) => ['area', 'beds', 'maxRent', 'roomsOnly', 'listingType'].some(key => parsed[key as keyof ParsedSearch] !== undefined);
 
+const NO_OWN_LISTING = 'I don’t see a listing posted from this account. Choose List a place to post one, and I can compare its rent with similar places once it’s published.';
+
+/** What the chat remembers about the open page: the listing last discussed, and a question about which place. */
+export function afterNavigation(state: ChatState, previousPage: string | null | undefined, page: string | null | undefined): ChatState {
+  if ((previousPage ?? null) === (page ?? null)) return state;
+  // The place last discussed belonged to the old page, so "it" doesn't carry over. A write that was waiting for an answer about
+  // one listing (an alert's consent, price or basis) doesn't carry to a different page either; the renter can ask again there.
+  const { focus: _focus, about: _about, ...rest } = state;
+  const waiting = rest.alert && rest.alert.asked !== 'signIn' && rest.alert.draft.listingId && rest.alert.draft.listingId !== page;
+  return waiting ? { ...rest, alert: undefined } : rest;
+}
+
 function propertyReply(state: ChatState, message: string, target: Exclude<PropertyTarget, { kind: 'which' }>): { state: ChatState; reply: ChatReply } {
+  if (target.kind === 'none-owned') return { state, reply: { kind: 'help', text: NO_OWN_LISTING } };
   if (target.kind === 'one') return { state: { ...state, focus: target.listing.id }, reply: { kind: 'answer', text: answerAboutListing(message, target.listing), links: [], listing: target.listing } };
   if (target.kind === 'across') return { state, reply: { kind: 'answer', text: answerAcross(target.listings, target.feature), links: [] } };
   const choices = placeChoices(target.listings);
@@ -184,11 +198,10 @@ function propertyReply(state: ChatState, message: string, target: Exclude<Proper
  * here), questions about a particular listing, questions about RentCheck itself, and going back to
  * an earlier search. Null means it's a search (or an answer to the chat's question).
  */
-async function answerOtherTopics(state: ChatState, message: string, context: InterpretContext, listings: Listing[], help: HelpContext, pageListingId?: string): Promise<{ state: ChatState; reply: ChatReply } | null> {
+async function answerOtherTopics(state: ChatState, message: string, local: ParsedSearch, listings: Listing[], help: HelpContext, focusId?: string, ownedIds?: string[]): Promise<{ state: ChatState; reply: ChatReply } | null> {
   const fair = fairHousingConcern(message);
   if (fair) return { state, reply: { kind: 'help', text: fairHousingText(fair) } };
   if (!state.alert && mentionsEmail(message)) return { state, reply: { kind: 'help', text: EMAIL_NOT_NEEDED } };
-  const local = await interpretLocally(message, context);
   // "How do price-drop alerts work?" reads like an alert with no place or price; it's a question about them.
   const alertRequest = local.alert && (local.alert.listing || local.alert.below !== undefined || !ASKS.test(normalise(message)));
   if (alertRequest || local.reset) return null;
@@ -196,7 +209,7 @@ async function answerOtherTopics(state: ChatState, message: string, context: Int
   // plain question changes the subject, so answers like "yes, save it" keep going to the question.
   const waiting = Boolean(state.alert || state.pending || state.bedsCheck);
   if (waiting && !ASKS.test(normalise(message))) return null;
-  const target = propertyTarget(message, listings, { shownIds: state.lastShown, focusId: pageListingId ?? state.focus, searchCriteria: searchesFor(local) });
+  const target = propertyTarget(message, listings, { shownIds: state.lastShown, focusId, searchCriteria: searchesFor(local), ownedIds });
   if (target && target.kind !== 'which') return propertyReply(state, message, target);
   const answer = findHelp(message, help, state.topic);
   if (answer) return { state: { ...state, topic: answer.topic }, reply: { kind: 'answer', text: answer.text, links: answer.links } };
@@ -223,10 +236,12 @@ async function answerOtherTopics(state: ChatState, message: string, context: Int
 export async function replyToRenter(
   state: ChatState,
   message: string,
-  { listings, interpret = interpretLocally, account = null, savingEnabled = false, help: helpContext, pageListingId }: {
+  { listings, interpret = interpretLocally, account = null, savingEnabled = false, help: helpContext, pageListingId, accountId = null }: {
     listings: Listing[]; interpret?: SearchInterpreter; account?: AlertAccount | null; savingEnabled?: boolean;
     /** The listing open on the page: "is it furnished?" means that one. */
     pageListingId?: string;
+    /** The signed-in account, so "my listing" means one it posted and not anyone else's. */
+    accountId?: string | null;
     /** What's switched on and who's asking, for answers about RentCheck. Defaults to nothing switched on. */
     help?: HelpContext;
   },
@@ -250,7 +265,12 @@ export async function replyToRenter(
     bedConfirmation: state.bedsCheck && { kind: state.bedsCheck.asked, beds: state.bedsCheck.parsed.beds },
     lastSearchHadMatches: state.last ? (state.lastMatches ?? 0) > 0 : undefined,
   });
-  const alertDeps = { listings, shownIds: state.lastShown, account, savingEnabled };
+  // The one listing "this", "it" and "here" mean: the open page, else the place last discussed.
+  const focusId = pageListingId ?? state.focus;
+  const alertDeps = { listings, shownIds: state.lastShown, account, savingEnabled, focusId, emailDelivery: Boolean(helpContext?.alertEmails), searchBasis: (pending ? pending.criteria : state.last)?.budget?.basis };
+  const ownedIds = accountId ? listings.filter(listing => listing.owner_id === accountId).map(listing => listing.id) : undefined;
+  // Read once by rules, before any interpreter: every rule-based step below uses this one reading.
+  const local = await interpretLocally(message, context);
 
   // Answers to "Did you mean two bedrooms?" and "How many bedrooms?" go to the interpreter, which is
   // told the question. The same answer read by rules ("yes", "two", "yes, two bedrooms") backs it up,
@@ -272,7 +292,7 @@ export async function replyToRenter(
   // Before any search: requests that aren't searches are answered by rules, without the interpreter
   // (so they never reach a model), and leave the search, its filters and any open question as they were.
   if (!ruleAnswer) {
-    const routed = await answerOtherTopics(state, message, context, listings, helpContext ?? { signedIn: Boolean(account), email: account?.email ?? null, demo: false, alertEmails: false, aiSearch: false }, pageListingId);
+    const routed = await answerOtherTopics(state, message, local, listings, helpContext ?? { signedIn: Boolean(account), email: account?.email ?? null, demo: false, alertEmails: false, aiSearch: false }, focusId, ownedIds);
     if (routed) return routed;
   }
 
@@ -284,7 +304,6 @@ export async function replyToRenter(
       const turn = rejectAlertAmount(state.alert, amounts.invalid, alertDeps);
       return { state: { ...state, alert: turn.alert }, reply: turn.reply };
     }
-    const local = await interpretLocally(message, context);
     if (local.alert) {
       const turn = startAlert(local.alert, alertDeps, amounts.invalid);
       return { state: { ...withoutBedsCheck(state), pending: undefined, alert: turn.alert }, reply: turn.reply };
@@ -304,8 +323,20 @@ export async function replyToRenter(
   // so a model can't turn it into something else; anything more goes to the interpreter.
   let parsed: ParsedSearch | undefined;
   if (pending && !state.alert && !check) {
-    const local = await interpretLocally(message, context);
     if (answersBudgetQuestion(local)) parsed = local;
+  }
+  // Price-drop alert requests and their questions are read by rules first, so setting one up and confirming it
+  // never depends on Gemini being reachable. Anything the rules don't recognise as part of the alert goes to the interpreter.
+  // An explicit alert request also ends a waiting bedroom question: it isn't an answer to it.
+  if (!parsed && (!check || (local.alert && !ruleAnswer))) {
+    if (state.alert) {
+      // Repeating the open question means the rules didn't recognise the answer, so the interpreter gets a turn.
+      const turn = continueAlert(state.alert, local, message, alertDeps);
+      if (turn && turn.alert !== state.alert) return { state: { ...state, alert: turn.alert }, reply: turn.reply };
+    } else if (local.alert) {
+      const turn = startAlert(local.alert, alertDeps);
+      return { state: { ...withoutBedsCheck(state), pending: undefined, alert: turn.alert }, reply: turn.reply };
+    }
   }
   // A bedroom answer the rules already read doesn't fail with the interpreter; anything else does.
   if (!parsed) {

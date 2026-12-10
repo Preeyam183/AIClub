@@ -5,9 +5,10 @@ import type { Listing } from '../types';
 import { RentalSearchChat } from './RentalSearchChat';
 import { ChatSession } from '../lib/chatSession';
 import { isDemo } from '../lib/supabase';
+import { connectedTours, tourUploadsEnabled } from '../lib/tours';
 import { rentalSearchInterpreter } from '../lib/rentalSearchApi';
 import { interpretLocally } from '../lib/searchInterpreter';
-import { alertDraftReady, browserStorage } from '../lib/priceAlerts';
+import { ALERT_EMAILS_ENABLED, alertDraftReady, browserStorage } from '../lib/priceAlerts';
 import type { AlertAccount, AlertPreview, ListingsStatus } from '../lib/priceAlerts';
 import type { EmailLinkResult } from '../lib/auth';
 
@@ -15,7 +16,7 @@ import type { EmailLinkResult } from '../lib/auth';
  * What this deployment has switched on, for the chat's answers about RentCheck. Price-drop emails are
  * only promised once VITE_ALERT_EMAILS_ENABLED=true, set when the alert worker is deployed and scheduled.
  */
-const FEATURES = { demo: isDemo, aiSearch: !isDemo, alertEmails: import.meta.env.VITE_ALERT_EMAILS_ENABLED === 'true' };
+const FEATURES = { demo: isDemo, aiSearch: !isDemo, alertEmails: ALERT_EMAILS_ENABLED, tourUploads: !isDemo && connectedTours && tourUploadsEnabled };
 
 /**
  * Bottom-right "Ask RentCheck" bubble. It starts closed and renders no chat until first opened;

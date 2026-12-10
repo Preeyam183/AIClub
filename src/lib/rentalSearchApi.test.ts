@@ -173,9 +173,9 @@ describe('falling back to local search', () => {
 });
 
 describe('sanitizeParsedSearch', () => {
-  it('keeps valid fields and drops false flags', () => {
-    expect(sanitizeParsedSearch({ beds: { min: 3 }, maxRent: 1199.6, furnished: false, pets: true, show: 'cheapest' }))
-      .toEqual({ beds: { min: 3 }, maxRent: 1200, pets: true, show: 'cheapest' });
+  it('keeps valid fields, keeps an explicit false preference, and drops other false flags', () => {
+    expect(sanitizeParsedSearch({ beds: { min: 3 }, maxRent: 1199.6, furnished: false, pets: true, roomsOnly: false, refine: false, show: 'cheapest' }))
+      .toEqual({ beds: { min: 3 }, maxRent: 1200, furnished: false, pets: true, show: 'cheapest' });
   });
   it('rejects anything malformed', () => {
     for (const bad of [null, [], 'text', { beds: { min: 3, max: 2 } }, { area: '' }, { area: 'x'.repeat(81) }, { answer: 'maybe' }, { refine: 'yes' }, { beds: { min: 1, extra: 1 } }]) {

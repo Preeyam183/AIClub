@@ -1,5 +1,6 @@
 import type { ListingType } from '../types';
 import { normalizePlace } from './rentalSearch';
+import { isCurrentListingReference, LISTING_NOUNS } from './chatContext';
 import type { RentBasis, SearchCriteria } from './rentalSearch';
 
 /**
@@ -12,6 +13,10 @@ export interface AlertRequest {
   listing?: string;
   below?: number;
   basis?: RentBasis;
+  /** "Change my alert to $1,700": a new price for an alert that may already exist (saving replaces it). */
+  update?: boolean;
+  /** The message named both total and per bed, so the basis is a question, not something to borrow from a search. */
+  basisOpen?: boolean;
 }
 
 /** What one renter message says. Fields the message doesn't mention stay undefined. */
@@ -87,6 +92,12 @@ const ANSWERS: [RegExp, NonNullable<ParsedSearch['answer']>][] = [
 ];
 // Price-drop alerts. A request needs a notify phrase plus a drop; interest is a conditional drop on its own.
 const NOTIFY = /\b(?:notify|alert|email|e-mail|text|ping)\s+me\b|\blet\s+me\s+know\b|\blmk\b|\bprice[- ](?:drop\s+)?alerts?\b|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert\b|\bwatch\s+(?:the\s+)?(?:price|rent)\b/;
+// "Watch this listing for me", "track the price of this apartment": asking for a watch with no price in it.
+const WATCH = new RegExp(String.raw`^(?:(?:please|hey|ok(?:ay)?),?\s+)?(?:(?:can|could|would|will)\s+you\s+|i(?:'d| would)\s+(?:like|want)\s+(?:you\s+)?to\s+|i\s+want\s+to\s+)?(?:watch|track|monitor|keep\s+an\s+eye\s+on)\s+(?:the\s+)?(?:(?:price|rent)\b|(?:this|that|the)\s+(?:${LISTING_NOUNS})\b|it\b)`);
+// "Change my alert to $1,700": a new price for an alert. Saving it again replaces the old one.
+const EDIT_ALERT = /\b(?:change|update|edit|lower|raise|adjust|move|make)\s+(?:my|the)\s+(?:price[- ](?:drop\s+)?)?alert\b/;
+// Ending one ("stop tracking this property", "don't email me") is never a new alert.
+const END_ALERT = /\b(?:stop|cancel|end|quit|delete|remove|turn\s+off|disable|unsubscribe)\b.{0,25}\b(?:track(?:ing)?|watch(?:ing)?|alerts?|notif\w*|e-?mail(?:ing|s)?)\b|\b(?:don'?t|do\s+not|never)\s+(?:notify|alert|e-?mail|text|ping)\b|\bunsubscribe\b/;
 const DROP = /\b(?:drops?|dropped|falls?|goes\s+down|comes\s+down|gets\s+cheaper|is\s+reduced|lowers?|decreases?|reduces?)\b/;
 const GOES_BELOW = /\b(?:goes|gets|falls|is)\s+(?:below|under)\b/;
 // "lmk when prioce hoes below 1000": a notify phrase, a condition and a price, even with the verb misspelled.
@@ -100,9 +111,21 @@ const ALERT_REFERENCES = [
   /\b(?:if|when|once)\s+(.+?)\s+(?:drops?|dropped|falls?|goes|gets|comes|is|lowers?|decreases?|reduces?)\b/,
   /\b(?:alert|notify\s+me|email\s+me|let\s+me\s+know)\s+(?:about|for|on)\s+(.+?)(?=\s+(?:drops?|falls?|goes|is|if|when|below|under)\b|[,.!?]|$)/,
 ];
-// "this place", "the rent", "it": the listing the renter is looking at, not a name.
-const THIS_LISTING = /^(?:(?:the\s+)?(?:rent|price)(?:\s+(?:here|there))?|it|this|that|(?:this|that|the)\s+(?:place|one|listing|apartment|apt|unit|room|studio)(?:'s\s+(?:rent|price))?|(?:its|their)\s+(?:rent|price))$/;
 
+// "Pets aren't a requirement anymore", "I don't need it furnished": the renter is dropping a preference.
+const DROPPED = /(?:(?:\bnot|n't|\b(?:isnt|arent))\s+(?:a\s+)?(?:requirements?|required|needed|necessary|important|essential)|(?:don'?t|do\s+not|doesn'?t|does\s+not|no\s+longer)\s+(?:need|require|care)|(?:don'?t|do\s+not|doesn'?t|does\s+not)\s+matter|(?:remove|ignore|forget|skip)\b)/;
+/** true: asked for; false: explicitly dropped (clears an earlier filter); undefined: not mentioned. */
+function preference(text: string, subject: RegExp, absent?: RegExp): boolean | undefined {
+  if (!subject.test(text)) return undefined;
+  if (DROPPED.test(text)) return false;
+  return absent?.test(text) ? undefined : true;
+}
+
+/**
+ * The listing an alert names, if it names one. Every pattern is tried and phrases that only point at the open
+ * listing ("this property", "the rent", "it") are skipped, so "set an alert for 77 Quillen Lane when rent drops"
+ * keeps its address instead of stopping at "when rent drops".
+ */
 function alertListing(text: string): string | undefined {
   for (const pattern of ALERT_REFERENCES) {
     const match = text.match(pattern);
@@ -110,7 +133,7 @@ function alertListing(text: string): string | undefined {
     const reference = match[1].replace(/^(?:the\s+)?(?:total\s+)?(?:rent|price)(?:\s+(?:per|a)\s+(?:bed|bedroom|room))?\s+(?:at|for|of|on)\s+/, '').replace(/[,.!?'"]+$/, '').trim()
       // "the total or per-bed price" is a price, not a listing name.
       .replace(/\b(?:total|monthly|per[- ]bed)\s+(?:(?:or|and|\/)\s+)?(?:(?:total|monthly|per[- ]bed)\s+)?(?=(?:rent|price)$)/, '');
-    return reference && !THIS_LISTING.test(reference) && reference.length <= 60 ? reference : undefined;
+    if (reference && reference.length <= 60 && !isCurrentListingReference(reference)) return reference;
   }
   return undefined;
 }
@@ -330,10 +353,13 @@ export const interpretLocally: SearchInterpreter = (message, context) => {
   if (RESET.test(text)) return { reset: true };
   const answer = shortAnswer(text);
   if (answer) return { answer };
-  const notify = NOTIFY.test(text);
+  const ending = END_ALERT.test(text);
+  const watching = WATCH.test(text);
+  const editing = EDIT_ALERT.test(text);
+  const notify = !ending && (NOTIFY.test(text) || watching || editing);
   const conditionalPrice = CONDITIONAL.test(text) && BELOW_AMOUNT.test(text) && !SEARCH_NOUNS.test(text.replace(new RegExp(PER_BED.source, 'g'), ' '));
-  const request = notify && (DROP.test(text) || GOES_BELOW.test(text) || conditionalPrice || /\bprice[- ](?:drop\s+)?alert|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert/.test(text));
-  const interest = !notify && CONDITIONAL.test(text) && (DROP.test(text) || WERE_CHEAPER.test(text));
+  const request = notify && (DROP.test(text) || GOES_BELOW.test(text) || conditionalPrice || watching || editing || /\bprice[- ](?:drop\s+)?alert|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert/.test(text));
+  const interest = !notify && !ending && CONDITIONAL.test(text) && (DROP.test(text) || WERE_CHEAPER.test(text));
   // An impossible amount ("-900", "$50") is left out rather than misread ("-900" isn't 900); the chat asks again.
   const amounts = checkAmounts(text);
   if (request || interest) {
@@ -344,11 +370,11 @@ export const interpretLocally: SearchInterpreter = (message, context) => {
       kind: request ? 'request' : 'interest',
       listing: alertListing(text),
       below,
-      // A price without a basis keeps the active search's basis: after "$1,200 per bed", "below 1000" is per bed.
-      // Saying both "total" and "per bed" leaves it open, so the alert asks which one.
-      basis: perBedAlert && totalAlert ? undefined
-        : perBedAlert ? 'per_bed' : totalAlert ? 'total'
-          : below !== undefined ? context.filters?.budget?.basis : undefined,
+      // Only a basis the message states. Saying both "total" and "per bed" leaves it open, so the alert asks which one.
+      // (A search's budget basis is not an alert's: priceAlerts decides from the listing and, for results on screen, the search.)
+      basis: perBedAlert && totalAlert ? undefined : perBedAlert ? 'per_bed' : totalAlert ? 'total' : undefined,
+      update: editing || undefined,
+      basisOpen: perBedAlert && totalAlert ? true : undefined,
     };
     return { alert: Object.fromEntries(Object.entries(alert).filter(([, value]) => value !== undefined)) as AlertRequest };
   }
@@ -367,8 +393,8 @@ export const interpretLocally: SearchInterpreter = (message, context) => {
     rentBasis: roomsOnly ? 'per_bed' : perBed !== total ? (perBed ? 'per_bed' : 'total') : undefined,
     roomsOnly: roomsOnly || undefined,
     listingType: /\bsub-?(?:leases?|lets?|letting)\b/.test(text) ? 'Sublease' : undefined,
-    furnished: /\bfurnished\b/.test(text.replace(/\bunfurnished\b/g, '')) || undefined,
-    pets: (/\bpets?\b|\bdogs?\b|\bcats?\b/.test(text) && !/\bno\s+pets?\b/.test(text)) || undefined,
+    furnished: preference(text.replace(/\bunfurnished\b/g, ''), /\bfurnished\b/),
+    pets: preference(text, /\bpets?\b|\bdogs?\b|\bcats?\b/, /\bno\s+pets?\b/),
     refine: REFINE.test(text) || undefined,
     show: CHEAPEST.test(text) ? 'cheapest' : undefined,
   };
