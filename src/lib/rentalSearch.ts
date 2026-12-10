@@ -11,7 +11,8 @@ export interface SearchCriteria {
   /** Bedroom range; studio = { min: 0, max: 0 }, "3+" = { min: 3 }. */
   beds?: { min: number; max?: number };
   /** The most the renter will pay each month, either for the whole unit or per bed. */
-  budget?: { max: number; basis: RentBasis };
+  /** `under`: the renter said "under $X", so a price of exactly $X doesn't fit. Otherwise up to and including $X. */
+  budget?: { max: number; basis: RentBasis; under?: boolean };
   listingType?: ListingType;
   furnished?: boolean;
   pets?: boolean;
@@ -46,13 +47,32 @@ export function normalizePlace(text: string): string {
   return text.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').map(word => ABBREVIATIONS[word] ?? word).join(' ');
 }
 
-export function matchesArea(listing: Listing, area: string): boolean {
-  const keys = area.split('/').map(normalizePlace).filter(Boolean);
-  const fields = [listing.title, listing.address, listing.neighborhood, listing.city, listing.source?.nearestCampus ?? ''].map(value => ` ${normalizePlace(value)} `);
-  return keys.some(key => fields.some(field => field.includes(` ${key} `)));
-}
-
+/** The Rutgers–New Brunswick campuses. A campus name means the campus, never a street that shares it. */
+const CAMPUSES = new Set(['college ave', 'busch', 'livingston', 'cook', 'douglass']);
+const STREET_TYPES = new Set(Object.values(ABBREVIATIONS));
 const streetOf = (address: string) => address.replace(/\s+(?:unit|apt|suite|#).*$/i, '').replace(/^\s*[\d-]+[a-z]?\s+/i, '').trim();
+/** The town in "7 Princeton Rd, Piscataway, NJ 08854". */
+const townOf = (address: string) => {
+  const parts = address.split(',').map(part => part.trim());
+  return parts.length >= 3 ? parts[parts.length - 2] : '';
+};
+const withoutThe = (name: string) => name.replace(/^the /, '');
+
+/**
+ * Whether a listing is in the place the renter named. Names are compared whole, never as part of a
+ * longer name, so "Livingston" (the campus) doesn't match Livingston Ave and "Princeton" (another
+ * town) doesn't match Princeton Rd in Piscataway. A place in none of the listings matches nothing.
+ */
+export function matchesArea(listing: Listing, area: string): boolean {
+  const keys = area.split('/').map(normalizePlace).map(withoutThe).filter(Boolean);
+  const campuses = (listing.source?.nearestCampus ?? '').split('/').map(normalizePlace).filter(Boolean);
+  const town = normalizePlace(townOf(listing.address)) || normalizePlace(listing.city);
+  const street = normalizePlace(streetOf(listing.address.split(',')[0]));
+  const names = [listing.neighborhood, listing.city, listing.title].map(normalizePlace).map(withoutThe).concat(town, street).filter(Boolean);
+  return keys.some(key => campuses.includes(key) || names.includes(key)
+    // A New Brunswick street by its short name ("Easton" for Easton Ave), unless the name is a campus's.
+    || (!CAMPUSES.has(key) && !STREET_TYPES.has(key.split(' ').pop()!) && town === 'new brunswick' && street.startsWith(`${key} `) && STREET_TYPES.has(street.slice(key.length + 1))));
+}
 
 /** Place names found in the listings, most specific first (neighborhoods, campuses and streets before cities). */
 export function knownAreas(listings: Listing[]): string[] {
@@ -74,7 +94,7 @@ export function knownAreas(listings: Listing[]): string[] {
 
 function fitsBudget(price: ListingPrice, budget: NonNullable<SearchCriteria['budget']>) {
   const amount = budget.basis === 'total' ? price.monthly : price.perBed;
-  return amount != null && amount <= budget.max;
+  return amount != null && (budget.under ? amount < budget.max : amount <= budget.max);
 }
 
 function sortValue(price: ListingPrice, basis?: RentBasis) {
@@ -96,7 +116,7 @@ export function searchListings(listings: Listing[], criteria: SearchCriteria): S
   const matches = candidates.filter(match => !budget || fitsBudget(match.price, budget))
     .sort((a, b) => sortValue(a.price, budget?.basis) - sortValue(b.price, budget?.basis));
   const roomOnlyExcluded = budget?.basis === 'total'
-    ? candidates.filter(({ price }) => price.monthly == null && price.perBed != null && price.perBed <= budget.max).length
+    ? candidates.filter(({ price }) => price.monthly == null && fitsBudget({ ...price, monthly: price.perBed }, budget)).length
     : 0;
   return { matches, roomOnlyExcluded };
 }
@@ -116,7 +136,7 @@ function bedsLabel(beds: NonNullable<SearchCriteria['beds']>) {
 export function describeCriteria(criteria: SearchCriteria): string {
   const head = [criteria.beds ? bedsLabel(criteria.beds) : criteria.roomsOnly ? 'rooms' : 'places', criteria.area && `near ${criteria.area}`].filter(Boolean).join(' ');
   const tail = [
-    criteria.budget && `up to ${money(criteria.budget.max)} ${criteria.budget.basis === 'total' ? 'total rent' : 'per bed'}`,
+    criteria.budget && `${criteria.budget.under ? 'under' : 'up to'} ${money(criteria.budget.max)} ${criteria.budget.basis === 'total' ? 'total rent' : 'per bed'}`,
     criteria.furnished && 'furnished',
     criteria.pets && 'pet friendly',
     criteria.listingType && `${criteria.listingType.toLowerCase()}s only`,

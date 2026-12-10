@@ -50,7 +50,7 @@ describe('Ask RentCheck with Gemini (mocked)', () => {
     const { replies } = await converse(interpret, 'One bedroom near College Ave under $2,000', 'lowest price');
     const [search, cheapest] = replies;
     if (search.kind !== 'results' || cheapest.kind !== 'results') throw new Error('expected results');
-    expect(search.criteria).toEqual({ area: 'College Ave', beds: { min: 1, max: 1 }, budget: { max: 2000, basis: 'total' } });
+    expect(search.criteria).toEqual({ area: 'College Ave', beds: { min: 1, max: 1 }, budget: { max: 2000, basis: 'total', under: true } });
     expect(search.total).toBeGreaterThan(1);
 
     const all = searchListings(listings, search.criteria).matches;
@@ -60,7 +60,7 @@ describe('Ask RentCheck with Gemini (mocked)', () => {
     expect(cheapest.matches[0].listing.beds).toBe(1);
     expect(cheapest.matches[0].price.monthly).toBe(lowest);
     expect(cheapest.total).toBe(search.total);
-    expect(cheapest.text).toBe(`The lowest price among the ${search.total} listings matching 1 bedroom near College Ave, up to $2,000 total rent is ${listingName(cheapest.matches[0].listing)}.`);
+    expect(cheapest.text).toBe(`The lowest price among the ${search.total} listings matching 1 bedroom near College Ave, under $2,000 total rent is ${listingName(cheapest.matches[0].listing)}.`);
 
     // Gemini gets only the latest message and the minimal context.
     expect(sent[0].url).toBe(`${ORIGIN}/api/v1/rental-search`);
@@ -93,18 +93,28 @@ describe('Ask RentCheck with Gemini (mocked)', () => {
     expect(state.last).toMatchObject({ area: 'Seattle', beds: { min: 0, max: 0 } });
   });
 
-  it('asks Gemini with the pending budget question and keeps filters when it answers', async () => {
+  it('answers the pending budget question by rules, without asking Gemini, and keeps filters', async () => {
     const { sent, interpret } = mockService(
       { area: 'College Ave', beds: { min: 2, max: 2 }, maxRent: 1200 },
-      { rentBasis: 'per_bed' },
+      { alert: { kind: 'request' } }, // would derail the answer if it were asked
     );
     const { replies } = await converse(interpret, 'Two bedrooms near College Ave up to $1,200', 'per bed please');
     expect(replies[0].text).toBe('Total rent or rent per bed?');
+    expect(sent).toHaveLength(1);
+    expect(ids(replies[1])).toEqual(['nb-acom-10-landing-2br', 'nb-och-130-easton-2br', 'nb-och-205-easton', 'nb-och-66-sicard']);
+  });
+
+  it('asks Gemini with the pending budget question when the reply says more than the basis', async () => {
+    const { sent, interpret } = mockService(
+      { area: 'College Ave', beds: { min: 2, max: 2 }, maxRent: 1200 },
+      { rentBasis: 'per_bed', furnished: true },
+    );
+    const { replies } = await converse(interpret, 'Two bedrooms near College Ave up to $1,200', 'per bed please, and furnished');
     expect(sent[1].body.context).toEqual({
       filters: { area: 'College Ave', beds: { min: 2, max: 2 } },
       pendingQuestion: { kind: 'basis', text: 'Total rent or rent per bed?', maxRent: 1200 },
     });
-    expect(ids(replies[1])).toEqual(['nb-acom-10-landing-2br', 'nb-och-130-easton-2br', 'nb-och-205-easton', 'nb-och-66-sicard']);
+    expect(replies[1]).toMatchObject({ kind: 'results', criteria: { area: 'College Ave', beds: { min: 2, max: 2 }, furnished: true, budget: { max: 1200, basis: 'per_bed' } } });
   });
 
   it('maps Gemini’s place names onto the listing data and drops “near Rutgers”', async () => {
@@ -163,9 +173,9 @@ describe('falling back to local search', () => {
 });
 
 describe('sanitizeParsedSearch', () => {
-  it('keeps valid fields and drops false flags', () => {
-    expect(sanitizeParsedSearch({ beds: { min: 3 }, maxRent: 1199.6, furnished: false, pets: true, show: 'cheapest' }))
-      .toEqual({ beds: { min: 3 }, maxRent: 1200, pets: true, show: 'cheapest' });
+  it('keeps valid fields, keeps an explicit false preference, and drops other false flags', () => {
+    expect(sanitizeParsedSearch({ beds: { min: 3 }, maxRent: 1199.6, furnished: false, pets: true, roomsOnly: false, refine: false, show: 'cheapest' }))
+      .toEqual({ beds: { min: 3 }, maxRent: 1200, furnished: false, pets: true, show: 'cheapest' });
   });
   it('rejects anything malformed', () => {
     for (const bad of [null, [], 'text', { beds: { min: 3, max: 2 } }, { area: '' }, { area: 'x'.repeat(81) }, { answer: 'maybe' }, { refine: 'yes' }, { beds: { min: 1, extra: 1 } }]) {
@@ -197,7 +207,7 @@ describe('Ask RentCheck with Gemini (mocked): a misspelled bedroom count', () =>
     const { replies } = await converse(interpret, 'i am looking fro a 5 befroom under $820 per bed', 'yes');
     expect(texts(replies)).toEqual([
       ['Did you mean five bedrooms?', ['Yes', 'No']],
-      '1 listing matches 5 bedrooms, up to $820 per bed.',
+      '1 listing matches 5 bedrooms, under $820 per bed.',
     ]);
     expect(ids(replies[1])).toEqual(['nb-forrent-53-carman-5br']);
     expect(sent).toHaveLength(2);
@@ -212,8 +222,8 @@ describe('Ask RentCheck with Gemini (mocked): a misspelled bedroom count', () =>
     ]);
     const results = replies[2];
     if (results.kind !== 'results') throw new Error('expected results');
-    expect(results.criteria).toEqual({ beds: { min: 4, max: 4 }, budget: { max: 820, basis: 'per_bed' } });
-    expect(results.text).toMatch(/^\d+ listings? match(?:es)? 4 bedrooms, up to \$820 per bed\./);
+    expect(results.criteria).toEqual({ beds: { min: 4, max: 4 }, budget: { max: 820, basis: 'per_bed', under: true } });
+    expect(results.text).toMatch(/^\d+ listings? match(?:es)? 4 bedrooms, under \$820 per bed\./);
     expect(results.matches.every(match => match.listing.beds === 4)).toBe(true);
     expect(sent).toHaveLength(3);
     expect(sent[2].body.context.bedConfirmation).toMatchObject({ kind: 'count' });
@@ -231,7 +241,7 @@ describe('Ask RentCheck with Gemini (mocked): a misspelled bedroom count', () =>
   it('doesn’t re-ask when the count only carries over from the active search', async () => {
     const { interpret } = mockService(FIVE, { ...FIVE, maxRent: 820, rentBasis: 'per_bed', refine: true });
     const { replies } = await converse(interpret, '5 bedrooms', 'and under $820 per bed');
-    expect(texts(replies)).toEqual(['2 listings match 5 bedrooms.', '1 listing matches 5 bedrooms, up to $820 per bed.']);
+    expect(texts(replies)).toEqual(['2 listings match 5 bedrooms.', '1 listing matches 5 bedrooms, under $820 per bed.']);
   });
 
   it('reads anything other than an answer as a new message', async () => {

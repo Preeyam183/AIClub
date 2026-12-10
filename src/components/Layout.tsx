@@ -2,14 +2,15 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Bell, Box, Calculator, Check, ChevronDown, Heart, House, LayoutDashboard, LayoutList, LogOut, Map as MapIcon, Menu, Plus, Search, ShieldCheck, Store, Video, X } from 'lucide-react';
-import { useApp } from '../context/AppContext';
-import { isDemo } from '../lib/supabase';
+import { useApp, useAuthOpen } from '../context/AppContext';
+import { isDemo, supabase } from '../lib/supabase';
+import { authRedirectUrl, sendEmailLink } from '../lib/auth';
 import { importedSearchListings } from '../lib/catalog';
 import { useCatalog } from '../lib/useCatalog';
 import { AuthModal } from './AuthModal';
 import { AskRentCheck } from './AskRentCheck';
 import { useIsAdmin } from '../lib/adminStore';
-import { alertAccount, alertThreshold, bindAlertDraft, browserStorage } from '../lib/priceAlerts';
+import { ALERT_EMAILS_ENABLED, alertAccount, alertThreshold, bindAlertDraft, bindAlertDraftForGoogle, browserSessionStorage, browserStorage, hasWaitingAlertDraft } from '../lib/priceAlerts';
 import { dateLabel, money } from '../lib/listings';
 
 function Brand() {
@@ -20,11 +21,15 @@ function Brand() {
 }
 
 export function Layout() {
-  const { user, saved, signOut, authOpen, setAuthOpen, notice, listings, loading, loadError, saveAlert } = useApp();
+  const authOpen = useAuthOpen();
+  const { user, saved, signOut, setAuthOpen, authProblem, notice, listings, loading, loadError, saveAlert } = useApp();
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const onBrowse = pathname === '/';
-  const catalog = useCatalog(onBrowse || pathname.startsWith('/listings/') || pathname === '/admin');
+  // Ask RentCheck is on every renter and lister page except the admin portal and the listing forms.
+  const chatVisible = pathname !== '/admin' && pathname !== '/listings/new' && !/^\/listings\/[^/]+\/edit$/.test(pathname);
+  const [chatOpened, setChatOpened] = useState(false);
+  const catalog = useCatalog(onBrowse || pathname.startsWith('/listings/') || pathname === '/admin' || (chatOpened && chatVisible));
   const searchable = useMemo(() => [...listings, ...importedSearchListings(catalog.rows)], [listings, catalog.rows]);
   const [authForAlert, setAuthForAlert] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -49,6 +54,9 @@ export function Layout() {
   }
 
   const canAdmin = useIsAdmin(user?.id, isDemo);
+  // Back from an alert's sign-in that didn't work (Google cancelled, link expired): the page reloaded,
+  // but the alert is still waiting in this browser, so retrying from this dialog finishes it.
+  const signInForAlert = authForAlert || (Boolean(authProblem) && hasWaitingAlertDraft(browserStorage()));
   const nav = [
     { to: '/', label: 'Map search', icon: MapIcon, end: true, active: onBrowse && view !== 'list' && view !== 'grid' },
     { to: '/?view=list', label: 'Properties', icon: LayoutList, active: onBrowse && (view === 'list' || view === 'grid') },
@@ -88,16 +96,21 @@ export function Layout() {
           <span className="topbar-rule" aria-hidden="true" />
           <Notifications />
           {user ? <AccountMenu email={user.email ?? 'Signed in'} onSignOut={() => void signOut()} />
-            : <button className="button ghost sign-in" onClick={() => setAuthOpen(true)}>Log in</button>}
+            : <><button className="button ghost sign-in" onClick={() => setAuthOpen('login')}>Log in</button><button className="button primary sign-up" onClick={() => setAuthOpen('signup')}>Sign up</button></>}
         </div>
       </header>
       <main id="main-content" tabIndex={-1}><Suspense fallback={<div className="page-loading" aria-busy="true"><span /><span /><span /></div>}><Outlet context={catalog} /></Suspense></main>
       {!onBrowse && <footer className="site-footer"><span>© {new Date().getFullYear()} RentCheck · Housing near Rutgers–New Brunswick</span><span><Link to="/sources">Listing sources</Link>{isDemo && <span className="demo-pill">Demo</span>}</span></footer>}
     </div>
     {notice && <div className={`toast ${notice.error ? 'error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.error ? <X size={18} /> : <Check size={18} />}{notice.text}</div>}
-    <AskRentCheck listings={searchable} accountId={user?.id ?? null} listingsStatus={loading || catalog.loading ? 'loading' : loadError || catalog.error ? 'error' : 'ready'} visible={onBrowse} account={alertAccount(user)} onSignIn={() => { setAuthForAlert(true); setAuthOpen(true); }}
+    <AskRentCheck listings={searchable} accountId={user?.id ?? null} listingsStatus={loading || catalog.loading ? 'loading' : loadError || catalog.error ? 'error' : 'ready'} visible={chatVisible} pageListingId={pageListingId(pathname)} onOpen={() => setChatOpened(true)}
+      account={alertAccount(user)} onSignIn={() => { setAuthForAlert(true); setAuthOpen('signup'); }} onLogIn={() => setAuthOpen('login')}
+      requestEmailLink={supabase ? email => sendEmailLink(supabase!.auth, email, 'signup', authRedirectUrl()) : undefined}
       onSaveAlert={isDemo ? undefined : preview => saveAlert({ listingId: preview.listing.id, basis: preview.basis, threshold: alertThreshold(preview) })} />
-    {authOpen && <AuthModal onLinkSent={authForAlert ? email => bindAlertDraft(browserStorage(), email) : undefined} />}
+    {/* Only a sign-in started from an alert's Sign in button is tied to that alert's waiting draft. */}
+    {authOpen && <AuthModal alertWaiting={signInForAlert && hasWaitingAlertDraft(browserStorage())}
+      onLinkSent={signInForAlert ? email => bindAlertDraft(browserStorage(), email) : undefined}
+      onBeforeGoogle={signInForAlert ? () => bindAlertDraftForGoogle(browserStorage(), browserSessionStorage()) : undefined} />}
   </div>;
 }
 
@@ -142,7 +155,9 @@ function Notifications() {
       const listing = listings.find(item => item.id === alert.listing_id);
       return { id: `alert:${alert.id}`, when: alert.created_at, kind: 'alert' as const, to: '/saved#price-alerts',
         title: `Watching ${listing?.address || listing?.title || 'a listing'}`,
-        body: `We’ll email you if it drops below ${money(alert.threshold)}${alert.basis === 'per_bed' ? ' per bed' : ''}.` };
+        body: ALERT_EMAILS_ENABLED
+          ? `We’ll email you if it drops below ${money(alert.threshold)}${alert.basis === 'per_bed' ? ' per bed' : ''}.`
+          : `Watching for a drop below ${money(alert.threshold)}${alert.basis === 'per_bed' ? ' per bed' : ''}. Email delivery isn’t enabled yet, so you won’t be emailed.` };
     });
     return [...received, ...watching].sort((a, b) => b.when.localeCompare(a.when));
   }, [user, listings, inquiries, alerts]);
@@ -166,6 +181,14 @@ function Notifications() {
         : <div className="notes-empty"><Bell size={22} strokeWidth={1.4} /><p>{user ? 'Nothing new yet.' : 'Log in to see inquiries on your listings and price-drop alerts.'}</p><small>Save an alert from Ask RentCheck or a listing. Owners hear about new inquiries here.</small></div>}
     </div>}
   </div>;
+}
+
+/** The listing a detail page shows, as the chat's listings name it (imported ones are "source:id"). */
+export function pageListingId(pathname: string): string | null {
+  const imported = pathname.match(/^\/listings\/imported\/([^/]+)\/([^/]+)$/);
+  if (imported) return `${decodeURIComponent(imported[1])}:${decodeURIComponent(imported[2])}`;
+  const posted = pathname.match(/^\/listings\/([^/]+)$/);
+  return posted && posted[1] !== 'new' ? decodeURIComponent(posted[1]) : null;
 }
 
 export function EmptyState({ title, description, action, to = '/', onClick }: { title: string; description: string; action: string; to?: string; onClick?: () => void }) {

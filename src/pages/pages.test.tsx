@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppProvider } from '../context/AppContext';
-import { Layout } from '../components/Layout';
+import { Layout, pageListingId } from '../components/Layout';
 import { AuthModal } from '../components/AuthModal';
 import { ImportedCard } from '../components/ImportedCard';
 import { BrowsePage } from './BrowsePage';
@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function render(path: string) {
-  return renderToString(<MemoryRouter initialEntries={[path]}><AppProvider><Routes><Route element={<Layout />}><Route index element={<BrowsePage />} /><Route path="check" element={<PriceCheckPage />} /><Route path="listings/new" element={<ListingFormPage />} /><Route path="listings/imported/:source/:sourceId" element={<ImportedListingPage />} /><Route path="listings/:id" element={<ListingPage />} /><Route path="listings/:id/edit" element={<ListingFormPage />} /><Route path="my-listings" element={<MyListingsPage />} /><Route path="saved" element={<SavedPage />} /></Route></Routes></AppProvider></MemoryRouter>);
+  return renderToString(<MemoryRouter initialEntries={[path]}><AppProvider><Routes><Route element={<Layout />}><Route index element={<BrowsePage />} /><Route path="check" element={<PriceCheckPage />} /><Route path="listings/new" element={<ListingFormPage />} /><Route path="listings/imported/:source/:sourceId" element={<ImportedListingPage />} /><Route path="listings/:id" element={<ListingPage />} /><Route path="listings/:id/edit" element={<ListingFormPage />} /><Route path="my-listings" element={<MyListingsPage />} /><Route path="saved" element={<SavedPage />} />{/* Placeholders: only the path matters to the layout. */}<Route path="sources" element={<p />} /><Route path="sample-tour" element={<p />} /><Route path="admin" element={<p />} /></Route></Routes></AppProvider></MemoryRouter>);
 }
 function signIn() { localStorage.setItem('rentcheck-user-v1', JSON.stringify({ id: DEMO_USER_ID, email: 'you@example.com' })); }
 
@@ -59,13 +59,17 @@ describe('page rendering', () => {
     expect(html).not.toContain('role="dialog"');
     expect(html).not.toContain(EXAMPLES[0]);
   });
-  it('hides the bubble on other pages', () => {
-    expect(render('/listings/maple-loft')).toMatch(/<div class="ask-rentcheck" hidden="">/);
-    expect(render('/')).toMatch(/<div class="ask-rentcheck">/);
+  it('shows the one chat bubble on renter and lister pages, and hides it on the admin portal and listing forms', () => {
+    for (const path of ['/', '/listings/maple-loft', '/check', '/saved', '/my-listings', '/sources', '/sample-tour']) {
+      const html = render(path);
+      expect(html, path).toMatch(/<div class="ask-rentcheck">/);
+      expect(html.match(/class="ask-rentcheck"/g), path).toHaveLength(1);
+    }
+    for (const path of ['/admin', '/listings/new', '/listings/maple-loft/edit']) expect(render(path), path).toMatch(/<div class="ask-rentcheck" hidden="">/);
   });
   it('shows a price-drop alert preview that is clearly not set', () => {
     const listing = marketFixtures.find(item => item.id === 'nb-och-66-sicard')!;
-    const preview = { listing, price: listingPrice(listing), basis: 'per_bed' as const, below: 1100, current: 1200, saving: 'off' as const };
+    const preview = { listing, price: listingPrice(listing), basis: 'per_bed' as const, below: 1100, current: 1200, saving: 'off' as const, emails: false };
     const card = (email: string | null, onSignIn?: () => void) => renderToString(<MemoryRouter><AlertPreviewCard preview={{ ...preview, email }} onSignIn={onSignIn} /></MemoryRouter>);
     const signedIn = card('renter.one@example.edu');
     expect(signedIn).toContain('Price-drop alert · Preview');
@@ -74,14 +78,27 @@ describe('page rendering', () => {
     expect(signedIn).toContain('the listed rent drops below $1,100 per bed');
     expect(signedIn).toContain('renter.one@example.edu');
     expect(signedIn).toContain('Not set: saving alerts isn’t connected yet.');
-    expect(signedIn).not.toContain('>Sign in</button>');
+    expect(signedIn).not.toContain('>Sign in or sign up</button>');
     const signedOut = card(null, () => undefined);
-    expect(signedOut).toContain('Your verified email, after you sign in');
-    expect(signedOut).toContain('>Sign in</button>');
+    expect(signedOut).toContain('Not sent: email delivery isn’t switched on yet');
+    expect(signedOut).not.toContain('Your verified email, after you sign in');
+    expect(signedOut).toContain('>Sign in or sign up</button>'); // the dialog offers both journeys
+  });
+  it('names an alert’s place by its street address, and promises an email only when emails are sent', () => {
+    const named = { ...demoListings[0], title: '2 bedroom apartment', address: '42 Maple Street' };
+    const base = { listing: named, price: listingPrice(named), basis: 'total' as const, below: 1800, current: 2000, email: 'renter.one@example.edu', saving: 'saveable' as const };
+    const html = (emails: boolean, save?: { status: 'saved' }) => renderToString(<MemoryRouter><AlertPreviewCard preview={{ ...base, emails }} onSave={() => undefined} save={save} /></MemoryRouter>);
+    expect(html(false)).toContain('>42 Maple Street</a>');
+    expect(html(false)).not.toContain('>2 bedroom apartment</a>');
+    expect(html(true)).toContain('<dt>Email when</dt>');
+    expect(html(true)).toContain('<dt>Send to</dt><dd>renter.one@example.edu</dd>');
+    expect(html(true)).not.toContain('isn’t switched on');
+    expect(html(true, { status: 'saved' })).toContain('We’ll email you if the listed rent drops.');
+    expect(html(false, { status: 'saved' })).toContain('Alert saved. Email delivery isn’t enabled yet.');
   });
   describe('saving a price-drop alert', () => {
     const posted = { ...demoListings[0], id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: 'Sunny apartment', price: 2000, beds: 3 };
-    const preview = { listing: posted, price: listingPrice(posted), basis: 'total' as const, below: null, current: 2000, email: 'renter.one@example.edu', saving: 'saveable' as const };
+    const preview = { listing: posted, price: listingPrice(posted), basis: 'total' as const, below: null, current: 2000, email: 'renter.one@example.edu', saving: 'saveable' as const, emails: false };
     const card = (props: Partial<Parameters<typeof AlertPreviewCard>[0]>) =>
       renderToString(<MemoryRouter><AlertPreviewCard preview={preview} onSave={() => undefined} {...props} /></MemoryRouter>);
 
@@ -89,6 +106,9 @@ describe('page rendering', () => {
       const html = card({});
       expect(html).toContain('Price-drop alert · Preview');
       expect(html).toContain('Not saved yet.');
+      expect(html).toContain('Email delivery isn’t switched on yet, so you won’t get an email when the rent drops.');
+      expect(html).toContain('Not sent: email delivery isn’t switched on yet');
+      expect(html).not.toContain('Send to');
       expect(html).toContain('>Save alert</button>');
       expect(html).toContain('renter.one@example.edu');
       expect(html).not.toContain('Alert saved');
@@ -124,7 +144,8 @@ describe('page rendering', () => {
       expect(html).toContain('id="price-alerts"');
       expect(html).toContain('Email delivery isn’t enabled yet');
       expect(html).toContain('Sunny apartment');
-      expect(html).toContain('Email when the listed rent drops below $650 per bed');
+      expect(html).toContain('Alert when the listed rent drops below $650 per bed');
+      expect(html).not.toContain('Email when');
       expect(html).toContain('aria-label="Turn off the alert for Sunny apartment"');
       expect(list('ready', [])).toContain('No price-drop alerts yet.');
       expect(list('error')).toContain('We couldn’t load your alerts.');
@@ -207,5 +228,14 @@ describe('page rendering', () => {
     const html = renderToString(<MemoryRouter><AppProvider><AuthModal /></AppProvider></MemoryRouter>);
     expect(html).toContain('Continue with demo account');
     expect(html).toContain('No email is sent.');
+  });
+});
+
+describe('which listing the chat is told is open', () => {
+  it('is the posted listing on its page, the source:id of an imported one, and nothing elsewhere', () => {
+    const id = 'a935825e-a471-4f31-950d-d95ce878f315';
+    expect(pageListingId(`/listings/${id}`)).toBe(id);
+    expect(pageListingId('/listings/imported/och/66-sicard')).toBe('och:66-sicard');
+    for (const path of ['/', '/saved', '/my-listings', '/listings/new', `/listings/${id}/edit`, '/check', '/tour-studio']) expect(pageListingId(path), path).toBeNull();
   });
 });

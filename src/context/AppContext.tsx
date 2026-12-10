@@ -1,10 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fillPending } from '../lib/photos';
 import type { ReactNode } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { demoListings, DEMO_USER_ID } from '../data/demo';
 import { EdgeRequestError, postEdge } from '../lib/edge';
-import { isDemo, supabase } from '../lib/supabase';
+import { authRedirectProblem, isDemo, supabase } from '../lib/supabase';
+import { authProblemText } from '../lib/auth';
+import type { AuthMode } from '../lib/auth';
 import type { Inquiry, Listing } from '../types';
 import { listAlerts, saveAlert as storeAlert, turnOffAlert as removeAlert } from '../lib/alertStore';
 import type { AlertInput, SavedAlert } from '../lib/alertStore';
@@ -20,8 +22,10 @@ interface AppState {
   inquiries: Inquiry[];
   loading: boolean;
   loadError: string;
-  authOpen: boolean;
-  setAuthOpen: (open: boolean) => void;
+  /** `true` opens the log-in journey; pass 'signup' for creating an account. */
+  setAuthOpen: (open: boolean | AuthMode) => void;
+  /** Why the last sign-in didn't work (expired link, cancelled Google), shown in the sign-in dialog. */
+  authProblem: string;
   notice: Notice;
   notify: (text: string, error?: boolean) => void;
   refresh: () => Promise<void>;
@@ -47,14 +51,32 @@ function stored<T>(key: string, fallback: T): T {
 function persist(key: string, value: unknown) { localStorage.setItem(key, JSON.stringify(value)); }
 export function errorText(error: unknown) { return error instanceof Error ? error.message : typeof error === 'object' && error && 'message' in error ? String(error.message) : 'Something went wrong. Please try again.'; }
 
+/** Which sign-in journey is open, if any. Its own context so opening the dialog doesn't re-render the app. */
+const AuthOpenContext = createContext<AuthMode | false>(false);
+export function useAuthOpen() { return useContext(AuthOpenContext); }
+
+/**
+ * Opening the sign-in dialog used to change the app-wide context, which re-rendered every page and every
+ * listing card before the dialog could paint. The open state now lives out here: `AppState` below is
+ * memoised and only gets the (stable) setter, so opening or closing the dialog leaves it alone.
+ */
 export function AppProvider({ children }: { children: ReactNode }) {
+  const [authOpen, setAuthMode] = useState<AuthMode | false>(false);
+  return <AuthOpenContext.Provider value={authOpen}><AppState setAuthMode={setAuthMode}>{children}</AppState></AuthOpenContext.Provider>;
+}
+
+const AppState = memo(function AppState({ children, setAuthMode }: { children: ReactNode; setAuthMode: (open: AuthMode | false) => void }) {
   const [user, setUser] = useState<AppUser | null>(() => isDemo ? stored<AppUser | null>('rentcheck-user-v1', null) : null);
   const [listings, setListings] = useState<Listing[]>(() => isDemo ? stored('rentcheck-listings-v1', demoListings) : []);
   const [saved, setSaved] = useState<string[]>(() => isDemo ? stored('rentcheck-saved-v1', []) : []);
   const [inquiries, setInquiries] = useState<Inquiry[]>(() => isDemo ? stored('rentcheck-inquiries-v1', []) : []);
   const [loading, setLoading] = useState(!isDemo);
   const [loadError, setLoadError] = useState('');
-  const [authOpen, setAuthOpen] = useState(false);
+  const [authProblem, setAuthProblem] = useState('');
+  const setAuthOpen = useCallback((open: boolean | AuthMode) => {
+    setAuthMode(open === true ? 'login' : open);
+    if (!open) setAuthProblem('');
+  }, [setAuthMode]);
   const [notice, setNotice] = useState<Notice>(null);
   const [alerts, setAlerts] = useState<SavedAlert[]>([]);
   const [alertsStatus, setAlertsStatus] = useState<AlertsStatus>('off');
@@ -73,15 +95,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timeout);
   }, [notice]);
 
+  // Back from a sign-in that didn't work: explain it in the sign-in dialog, and take the error out of the
+  // address so reloading doesn't show it again.
+  useEffect(() => {
+    if (!supabase || !authRedirectProblem) return;
+    try { window.history.replaceState(window.history.state, '', authRedirectProblem.cleanUrl); } catch { /* keep the address */ }
+    setAuthProblem(authProblemText(authRedirectProblem.problem));
+    setAuthMode('login');
+  }, []);
+
   useEffect(() => {
     if (!supabase) return;
     let active = true;
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (active) setUser(session?.user ?? null);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      setUser(session?.user ?? null);
+      // Signed in here or in another tab (an email link opened in a new tab): the dialog is done.
+      if (event === 'SIGNED_IN' && session) { setAuthMode(false); setAuthProblem(''); }
     });
     supabase.auth.getSession().then(({ data, error }) => {
       if (!active) return;
-      if (error) notify(error.message, true);
+      // A failed sign-in redirect is explained in the sign-in dialog instead of with the server's message.
+      if (error && !authRedirectProblem) notify(error.message, true);
       setUser(data.session?.user ?? null);
     });
     return () => { active = false; subscription.unsubscribe(); };
@@ -287,8 +322,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     notify('You’ve signed out.');
   }
 
-  return <AppContext.Provider value={{ user, listings, saved, inquiries, loading, loadError, authOpen, setAuthOpen, notice, notify, refresh, toggleSaved, saveListing, setStatus, deleteListing, sendInquiry, demoSignIn, signOut, alerts, alertsStatus, loadAlerts, saveAlert, turnOffAlert }}>{children}</AppContext.Provider>;
-}
+  return <AppContext.Provider value={{ user, listings, saved, inquiries, loading, loadError, setAuthOpen, notice, notify, refresh, toggleSaved, saveListing, setStatus, deleteListing, sendInquiry, demoSignIn, signOut, authProblem, alerts, alertsStatus, loadAlerts, saveAlert, turnOffAlert }}>{children}</AppContext.Provider>;
+});
 export function useApp() {
   const context = useContext(AppContext);
   if (!context) throw new Error('AppProvider is missing.');

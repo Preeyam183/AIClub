@@ -205,6 +205,31 @@ function fitCheck(item: (typeof STANDARD_ITEMS)[number], room: RoomFact, facts: 
 
 const usd = (value: number) => `$${Math.round(value).toLocaleString('en-US')}`;
 
+const OCCUPANT_WORDS: Record<number, string> = { 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six', 7: 'seven', 8: 'eight', 9: 'nine', 10: 'ten' };
+const COUNT_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const COUNT = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)';
+const toCount = (word: string) => COUNT_WORDS[word] ?? Number(word);
+
+/**
+ * How many people the renter says would share: a number when they gave exactly one (1–10), 'unclear' when
+ * they gave several, or one that can't be used, and undefined when they gave none. "Two roommates" alone
+ * isn't counted: it could mean two people or three.
+ */
+export function statedOccupants(q: string): number | 'unclear' | undefined {
+  const found: number[] = [];
+  const add = (pattern: RegExp, count: (match: RegExpMatchArray) => number) => {
+    for (const match of q.matchAll(pattern)) found.push(count(match));
+  };
+  add(new RegExp(`\\b${COUNT}\\s+of\\s+us\\b`, 'g'), m => toCount(m[1]));
+  add(new RegExp(`\\b${COUNT}\\s+(?:people|persons?|tenants|occupants|adults|students)\\b`, 'g'), m => toCount(m[1]));
+  add(new RegExp(`\\b${COUNT}\\s+ways?\\b`, 'g'), m => toCount(m[1]));
+  add(/\b(?:me|i)\s+and\s+(?:a|an|my|our|one)\s+(?:friend|roommate|partner|girlfriend|boyfriend|sister|brother|classmate)\b/g, () => 2);
+  add(new RegExp(`\\b(?:me|i)\\s+and\\s+${COUNT}\\s+(?:friends|roommates|others|classmates)\\b`, 'g'), m => toCount(m[1]) + 1);
+  if (!found.length) return /\b(?:several|a few|couple)\b/.test(q) ? 'unclear' : undefined;
+  const distinct = [...new Set(found)];
+  return distinct.length === 1 && distinct[0] >= 1 && distinct[0] <= 10 ? distinct[0] : 'unclear';
+}
+
 function listingAnswer(q: string, listing: Listing, useSnapshot: boolean): AssistantReply | null {
   const has = (amenity: string) => listing.amenities.some(a => a.toLowerCase() === amenity.toLowerCase());
   const reply = (text: string): AssistantReply => ({ text, highlight: [], kind: 'answer' });
@@ -228,12 +253,29 @@ function listingAnswer(q: string, listing: Listing, useSnapshot: boolean): Assis
       + (check.verdict === 'fair' ? '.' : `, about ${diff}% ${check.ratio < 1 ? 'below' : 'above'}.`)
       + (check.verdict === 'way_under' ? ' Prices this low can mean a scam, so view it in person before paying anything.' : ''));
   }
-  if (/\b(per (bed|person|room|head)|split|each (person|roommate)|roommates?)\b/.test(q)) {
+  // "How much each if two of us share this?" is a split too, once it names how many are sharing.
+  if (/\b(per (bed|person|room|head)|split|each (person|roommate)|roommates?)\b/.test(q)
+    || (/\b(each|share|shared|sharing|pay)\b/.test(q) && statedOccupants(q) !== undefined)) {
+    if (source?.priceBasis === 'per_room') return reply(`This is already priced per bed: ${usd(listing.price)} a month each.`);
+    // People sharing is a different question from bedrooms: use the number the renter gave, if they gave one.
+    const people = statedOccupants(q);
+    if (typeof people === 'number') {
+      const each = (rent: number) => `${Number.isInteger(rent / people) ? '' : 'about '}${usd(rent / people)}`;
+      const range = source?.priceMax && source.priceMax > listing.price
+        ? ` That uses the starting price; the listing goes up to ${usd(source.priceMax)} a month depending on the unit, which would be ${each(source.priceMax)} per person.` : '';
+      return reply(people === 1
+        ? `For one person it’s the full ${usd(listing.price)} a month.${range ? ` The listing goes up to ${usd(source!.priceMax!)} a month depending on the unit.` : ''}`
+        : `${usd(listing.price)} split equally between ${OCCUPANT_WORDS[people] ?? people} people is ${each(listing.price)} per person per month, assuming the landlord permits ${OCCUPANT_WORDS[people] ?? people} occupants.${range}`);
+    }
+    const ask = ` Tell me how many people would share it and I’ll split the rent.`;
+    if (people === 'unclear') return reply(`I found more than one number of people in that, or one I can’t use.${ask}`);
     const perBed = pricePerBed(listing);
-    if (perBed == null) return reply('The listing doesn’t say how many bedrooms there are, so I can’t split the rent.');
-    return reply(source?.priceBasis === 'per_room'
-      ? `This is already priced per bed: ${usd(listing.price)} a month each.`
-      : `${usd(listing.price)} split across ${Math.max(listing.beds, 1)} bedroom${listing.beds > 1 ? 's' : ''} is about ${usd(perBed)} per person a month.`);
+    if (perBed == null) return reply(`The listing doesn’t say how many bedrooms there are, so I can’t split the rent by bedroom.${ask}`);
+    // A studio has no bedrooms to split by, so it is never described as a one-bedroom.
+    if (listing.beds === 0) return reply(`This is a studio at ${usd(listing.price)} a month.${ask}`);
+    return reply(listing.beds === 1
+      ? `This one-bedroom is ${usd(listing.price)} a month.${ask}`
+      : `${usd(listing.price)} across ${listing.beds} bedrooms is about ${usd(perBed)} per bedroom, which is per person if each of you takes one.${ask}`);
   }
   if (/\b(rent|price|cost|how much (is it|per month|a month|does it cost)|monthly)\b/.test(q)) {
     const perRoom = source?.priceBasis === 'per_room';

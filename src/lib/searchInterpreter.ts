@@ -1,5 +1,6 @@
 import type { ListingType } from '../types';
 import { normalizePlace } from './rentalSearch';
+import { isCurrentListingReference, LISTING_NOUNS } from './chatContext';
 import type { RentBasis, SearchCriteria } from './rentalSearch';
 
 /**
@@ -12,6 +13,10 @@ export interface AlertRequest {
   listing?: string;
   below?: number;
   basis?: RentBasis;
+  /** "Change my alert to $1,700": a new price for an alert that may already exist (saving replaces it). */
+  update?: boolean;
+  /** The message named both total and per bed, so the basis is a question, not something to borrow from a search. */
+  basisOpen?: boolean;
 }
 
 /** What one renter message says. Fields the message doesn't mention stay undefined. */
@@ -36,6 +41,10 @@ export interface ParsedSearch {
   refine?: boolean;
   /** "Start over". */
   reset?: boolean;
+  /** Set only by the basic-search fallback (never read from a model): this message was read by the built-in rules because Gemini was unavailable. */
+  basic?: boolean;
+  /** "Under $1,200": the budget excludes the amount itself. Read by rules from the renter's words, never from a model. */
+  under?: boolean;
 }
 
 export type PendingQuestionKind = 'basis' | 'changeOrSkip' | 'newBudget'
@@ -65,7 +74,8 @@ const NUMBER = String.raw`(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s?k\b)?`;
 const BUDGET_PATTERNS = [
   new RegExp(String.raw`\b(?:up\s*to|under|below|less\s+than|at\s+most|no\s+more\s+than|not\s+over|max(?:imum)?(?:\s+of)?|budget(?:\s+(?:is|of))?(?:\s+(?:around|about))?|within|cap(?:ped)?\s+at|cheaper\s+than|lower\s+than|for|around|about|roughly)\s*:?\s*\$?\s?${NUMBER}`, 'g'),
   new RegExp(String.raw`<=?\s*\$?\s?${NUMBER}`, 'g'),
-  new RegExp(String.raw`\$?\s?${NUMBER}\s*(?:or\s+less|or\s+under|or\s+below|max\b|tops\b)`, 'g'),
+  // "1200 max", and "1200 each max" / "1200 per bed tops".
+  new RegExp(String.raw`\$?\s?${NUMBER}\s*(?:(?:each|pp|per\s+(?:bed(?:room)?|person|head|room|month)|a\s+(?:bed|person|head|room|month)|\/\s*(?:bed|person|room|mo|month))\s*)?(?:or\s+less|or\s+under|or\s+below|max\b|tops\b)`, 'g'),
   new RegExp(String.raw`\$\s?${NUMBER}`, 'g'),
   new RegExp(String.raw`\b${NUMBER}\s*(?:dollars|bucks|usd|\/\s*(?:mo|month|bed(?:room)?|person|room)\b|(?:a|per)\s+(?:month|bed(?:room)?|person|room|head)\b)`, 'g'),
 ];
@@ -82,6 +92,12 @@ const ANSWERS: [RegExp, NonNullable<ParsedSearch['answer']>][] = [
 ];
 // Price-drop alerts. A request needs a notify phrase plus a drop; interest is a conditional drop on its own.
 const NOTIFY = /\b(?:notify|alert|email|e-mail|text|ping)\s+me\b|\blet\s+me\s+know\b|\blmk\b|\bprice[- ](?:drop\s+)?alerts?\b|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert\b|\bwatch\s+(?:the\s+)?(?:price|rent)\b/;
+// "Watch this listing for me", "track the price of this apartment": asking for a watch with no price in it.
+const WATCH = new RegExp(String.raw`^(?:(?:please|hey|ok(?:ay)?),?\s+)?(?:(?:can|could|would|will)\s+you\s+|i(?:'d| would)\s+(?:like|want)\s+(?:you\s+)?to\s+|i\s+want\s+to\s+)?(?:watch|track|monitor|keep\s+an\s+eye\s+on)\s+(?:the\s+)?(?:(?:price|rent)\b|(?:this|that|the)\s+(?:${LISTING_NOUNS})\b|it\b)`);
+// "Change my alert to $1,700": a new price for an alert. Saving it again replaces the old one.
+const EDIT_ALERT = /\b(?:change|update|edit|lower|raise|adjust|move|make)\s+(?:my|the)\s+(?:price[- ](?:drop\s+)?)?alert\b/;
+// Ending one ("stop tracking this property", "don't email me") is never a new alert.
+const END_ALERT = /\b(?:stop|cancel|end|quit|delete|remove|turn\s+off|disable|unsubscribe)\b.{0,25}\b(?:track(?:ing)?|watch(?:ing)?|alerts?|notif\w*|e-?mail(?:ing|s)?)\b|\b(?:don'?t|do\s+not|never)\s+(?:notify|alert|e-?mail|text|ping)\b|\bunsubscribe\b/;
 const DROP = /\b(?:drops?|dropped|falls?|goes\s+down|comes\s+down|gets\s+cheaper|is\s+reduced|lowers?|decreases?|reduces?)\b/;
 const GOES_BELOW = /\b(?:goes|gets|falls|is)\s+(?:below|under)\b/;
 // "lmk when prioce hoes below 1000": a notify phrase, a condition and a price, even with the verb misspelled.
@@ -95,9 +111,21 @@ const ALERT_REFERENCES = [
   /\b(?:if|when|once)\s+(.+?)\s+(?:drops?|dropped|falls?|goes|gets|comes|is|lowers?|decreases?|reduces?)\b/,
   /\b(?:alert|notify\s+me|email\s+me|let\s+me\s+know)\s+(?:about|for|on)\s+(.+?)(?=\s+(?:drops?|falls?|goes|is|if|when|below|under)\b|[,.!?]|$)/,
 ];
-// "this place", "the rent", "it": the listing the renter is looking at, not a name.
-const THIS_LISTING = /^(?:(?:the\s+)?(?:rent|price)(?:\s+(?:here|there))?|it|this|that|(?:this|that|the)\s+(?:place|one|listing|apartment|apt|unit|room|studio)(?:'s\s+(?:rent|price))?|(?:its|their)\s+(?:rent|price))$/;
 
+// "Pets aren't a requirement anymore", "I don't need it furnished": the renter is dropping a preference.
+const DROPPED = /(?:(?:\bnot|n't|\b(?:isnt|arent))\s+(?:a\s+)?(?:requirements?|required|needed|necessary|important|essential)|(?:don'?t|do\s+not|doesn'?t|does\s+not|no\s+longer)\s+(?:need|require|care)|(?:don'?t|do\s+not|doesn'?t|does\s+not)\s+matter|(?:remove|ignore|forget|skip)\b)/;
+/** true: asked for; false: explicitly dropped (clears an earlier filter); undefined: not mentioned. */
+function preference(text: string, subject: RegExp, absent?: RegExp): boolean | undefined {
+  if (!subject.test(text)) return undefined;
+  if (DROPPED.test(text)) return false;
+  return absent?.test(text) ? undefined : true;
+}
+
+/**
+ * The listing an alert names, if it names one. Every pattern is tried and phrases that only point at the open
+ * listing ("this property", "the rent", "it") are skipped, so "set an alert for 77 Quillen Lane when rent drops"
+ * keeps its address instead of stopping at "when rent drops".
+ */
 function alertListing(text: string): string | undefined {
   for (const pattern of ALERT_REFERENCES) {
     const match = text.match(pattern);
@@ -105,7 +133,7 @@ function alertListing(text: string): string | undefined {
     const reference = match[1].replace(/^(?:the\s+)?(?:total\s+)?(?:rent|price)(?:\s+(?:per|a)\s+(?:bed|bedroom|room))?\s+(?:at|for|of|on)\s+/, '').replace(/[,.!?'"]+$/, '').trim()
       // "the total or per-bed price" is a price, not a listing name.
       .replace(/\b(?:total|monthly|per[- ]bed)\s+(?:(?:or|and|\/)\s+)?(?:(?:total|monthly|per[- ]bed)\s+)?(?=(?:rent|price)$)/, '');
-    return reference && !THIS_LISTING.test(reference) && reference.length <= 60 ? reference : undefined;
+    if (reference && reference.length <= 60 && !isCurrentListingReference(reference)) return reference;
   }
   return undefined;
 }
@@ -138,9 +166,82 @@ export function canonicalArea(area: string, knownAreas: string[]): string | unde
 
 const titleCase = (text: string) => text.replace(/\b[a-z]/g, letter => letter.toUpperCase());
 
+const MIN_RENT = 100;
+const MAX_RENT = 100000;
+const numberValue = (value: string, thousands?: string) => Number(value.replace(/,/g, '')) * (thousands ? 1000 : 1);
+
 function readAmount(value: string, thousands?: string) {
-  const amount = Number(value.replace(/,/g, '')) * (thousands ? 1000 : 1);
-  return Number.isFinite(amount) && amount >= 100 && amount <= 100000 ? Math.round(amount) : null;
+  const amount = numberValue(value, thousands);
+  return Number.isFinite(amount) && amount >= MIN_RENT && amount <= MAX_RENT ? Math.round(amount) : null;
+}
+
+/** An amount the renter typed that can't be a monthly rent. `amount` is the number without its sign. */
+export interface InvalidAmount { amount: number; reason: 'negative' | 'too-low' | 'too-high' }
+
+/** Money amounts in a message, read by rules before any interpreter (a model would quietly fix or drop them). */
+export interface AmountCheck {
+  /** The first amount that can't be a rent: negative, under $100 (including $0) or over $100,000. */
+  invalid?: InvalidAmount;
+  /** "between $1,000 and $1,500", "$1,200-$1,500". There's no minimum-rent filter, so only `max` is searched. */
+  range?: { min: number; max: number; text: string };
+}
+
+const AMOUNT = String.raw`(\$\s?)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s?k\b)?`;
+// Words right before a number that make it a budget ("under 50"); "for", "around" and "about" are too loose ("for 2").
+const BUDGET_BEFORE = /(?:\bup\s*to|\bunder|\bbelow|\bless\s+than|\bat\s+most|\bno\s+more\s+than|\bnot\s+over|\bmax(?:imum)?(?:\s+of)?|\bbudget(?:\s+(?:is|of))?(?:\s+(?:around|about))?|\bwithin|\bcap(?:ped)?\s+at|\bcheaper\s+than|\blower\s+than)\s*:?\s*$/;
+// Words right after a number that make it money ("50 dollars", "900 per bed", "1200 each max").
+const MONEY_AFTER = /^\s*(?:dollars|bucks|usd|\/\s*(?:mo|month|bed|bedroom|person|room)\b|(?:a|per)\s+(?:month|bed(?:room)?|person|room|head)\b|each\b|pp\b|total\b|or\s+(?:less|under|below)\b|max\b|tops\b)/;
+// ...and words that make it something else ("2 bedrooms", "5 minutes", "3+").
+const NOT_MONEY_AFTER = /^\s*(?:\+|-?\s*(?:bed(?:room)?s?|br|bd|bdrms?|bdr|baths?|bathrooms?|rooms?|people|persons?|roommates?|tenants?|min(?:ute)?s?|miles?|blocks?|weeks?|months?|years?|days?|hours?|ft|feet|sq|floors?|units?|places?)\b)/;
+const BETWEEN = new RegExp(String.raw`\bbetween\s+${AMOUNT}\s+and\s+${AMOUNT}`, 'g');
+// Not after a digit, so "2-3 bedrooms" and phone numbers aren't read as "2" to "3"; money is checked below.
+const DASH_RANGE = new RegExp(String.raw`(?<![\d.,$])${AMOUNT}\s*(?:-|–|—|\bto\b)\s*${AMOUNT}`, 'g');
+const SIGNED_AMOUNT = new RegExp(String.raw`(?<![\w.,$-])([-−–]\s?)?(\$\s?)?([-−]\s?)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s?k\b)?`, 'g');
+
+function amountProblem(value: number, negative: boolean): InvalidAmount | undefined {
+  if (negative && value > 0) return { amount: value, reason: 'negative' };
+  if (value < MIN_RENT) return { amount: value, reason: 'too-low' };
+  if (value > MAX_RENT) return { amount: value, reason: 'too-high' };
+  return undefined;
+}
+
+/** Reads budget ranges and impossible amounts (negative, $0, $50, $500,000) so they're never silently changed or dropped. */
+export function checkAmounts(message: string): AmountCheck {
+  let text = normalize(message);
+  let range: AmountCheck['range'];
+  for (const pattern of [BETWEEN, DASH_RANGE]) {
+    for (const match of text.matchAll(pattern)) {
+      const [whole, dollarA, a, kA, dollarB, b, kB] = match;
+      const after = text.slice(match.index! + whole.length);
+      const before = text.slice(0, match.index);
+      const values = [numberValue(a, kA), numberValue(b, kB)].sort((x, y) => x - y);
+      if (NOT_MONEY_AFTER.test(after) && !dollarA && !dollarB) continue;
+      const money = dollarA || dollarB || kA || kB || MONEY_AFTER.test(after) || BUDGET_BEFORE.test(before)
+        || (pattern === BETWEEN && values[1] >= MIN_RENT);
+      if (!money) continue;
+      const problem = amountProblem(values[1], false);
+      if (problem) return { invalid: problem };
+      range ??= { min: values[0], max: Math.round(values[1]), text: whole };
+      text = text.replace(whole, ' ');
+    }
+  }
+  for (const match of text.matchAll(SIGNED_AMOUNT)) {
+    const [whole, signBefore, dollar, signAfter, digits, thousands] = match;
+    const after = text.slice(match.index! + whole.length);
+    const before = text.slice(0, match.index);
+    if (!dollar && NOT_MONEY_AFTER.test(after)) continue;
+    if (!(dollar || thousands || MONEY_AFTER.test(after) || BUDGET_BEFORE.test(before))) continue;
+    const problem = amountProblem(numberValue(digits, thousands), Boolean(signBefore || signAfter));
+    if (problem) return range ? { invalid: problem, range } : { invalid: problem };
+  }
+  return range ? { range } : {};
+}
+
+/** "$50 is less than any monthly rent listed on RentCheck." `purpose` words a negative amount for a budget or an alert. */
+export function invalidAmountText({ amount, reason }: InvalidAmount, purpose: 'budget' | 'alert'): string {
+  const shown = `$${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  if (reason === 'negative') return purpose === 'budget' ? `A budget can’t be negative (you wrote −${shown}).` : `A price to watch for can’t be negative (you wrote −${shown}).`;
+  return `${shown} is ${reason === 'too-low' ? 'less' : 'more'} than any monthly rent listed on RentCheck.`;
 }
 
 function takeBudget(text: string): { amount?: number; rest: string } {
@@ -151,6 +252,16 @@ function takeBudget(text: string): { amount?: number; rest: string } {
     }
   }
   return { rest: text };
+}
+
+const UNDER_AMOUNT = new RegExp(String.raw`\b(?:under|below|less\s+than|cheaper\s+than|lower\s+than)\s*:?\s*\$?\s?${NUMBER}`, 'g');
+
+/**
+ * Whether the renter put `amount` as "under $X" ("below", "less than"), which excludes $X itself.
+ * "Up to", "at most", "max", "around", "or less" and a bare amount include it.
+ */
+export function saysUnder(message: string, amount: number): boolean {
+  return [...normalize(message).matchAll(UNDER_AMOUNT)].some(match => readAmount(match[1], match[2]) === amount);
 }
 
 function takeBeds(text: string): { beds?: SearchCriteria['beds']; rest: string } {
@@ -185,6 +296,16 @@ export function shortAnswer(message: string): ParsedSearch['answer'] {
 }
 
 /** Whether the message names bedrooms in a form these rules read: "5 bedrooms", "5BR", "three-bed", "studio". */
+/**
+ * Whether a message says more than one person is renting ("my friend and I", "we", "$1,200 each") without
+ * naming a bedroom count. The rules can't tell whether that means one bedroom each or a shared place, so
+ * basic search asks instead of guessing.
+ */
+export function impliesSeveralPeople(message: string): boolean {
+  const text = normalize(message);
+  return /\b(?:my|our)\s+(?:friends?|roommates?|room\s?mates?|partner|girlfriend|boyfriend|wife|husband|spouse|sisters?|brothers?|siblings?|classmates?|housemates?)\b|\b(?:me\s+and|and\s+i|we|us|each|per\s+person|apiece|between\s+us|split)\b/.test(text);
+}
+
 export function mentionsBedrooms(message: string): boolean {
   const text = normalize(message);
   return BEDS.test(text) || STUDIO.test(text) || takeBeds(takeBudget(text).rest).beds !== undefined;
@@ -204,35 +325,56 @@ export function readBedCount(message: string): SearchCriteria['beds'] | undefine
   return beds && !rest.trim() ? beds : undefined;
 }
 
+const defined = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
+
+/**
+ * An answer to "Did you mean two bedrooms?" or "How many bedrooms?", read without a model: "yes",
+ * "no", "two", "3 bedrooms", and a yes or no followed by a count ("Yes, two bedrooms", "no, 3").
+ * Empty when the message is something else.
+ */
+export function readBedsAnswer(message: string): Pick<ParsedSearch, 'answer' | 'beds'> {
+  const answer = shortAnswer(message);
+  const beds = readBedCount(message);
+  if (answer || beds) return defined({ answer, beds });
+  const lead = normalize(message).match(/^(yes|yeah|yep|yup|correct|right|no|nope|nah)\b[\s,.!:;-]*(.+)$/);
+  const count = lead && readBedCount(lead[2]);
+  if (!lead || !count) return {};
+  return { answer: /^n/.test(lead[1]) ? 'no' : 'yes', beds: count };
+}
+
 /** Rule-based interpreter for common renter phrasings; no network calls. */
 export const interpretLocally: SearchInterpreter = (message, context) => {
   if (context.bedConfirmation) {
-    const answer = shortAnswer(message);
-    const beds = readBedCount(message);
-    if (beds || answer) return { beds, answer };
+    const { answer, beds } = readBedsAnswer(message);
+    if (beds || answer) return defined({ beds, answer });
   }
 
   const text = normalize(message);
   if (RESET.test(text)) return { reset: true };
   const answer = shortAnswer(text);
   if (answer) return { answer };
-  const notify = NOTIFY.test(text);
+  const ending = END_ALERT.test(text);
+  const watching = WATCH.test(text);
+  const editing = EDIT_ALERT.test(text);
+  const notify = !ending && (NOTIFY.test(text) || watching || editing);
   const conditionalPrice = CONDITIONAL.test(text) && BELOW_AMOUNT.test(text) && !SEARCH_NOUNS.test(text.replace(new RegExp(PER_BED.source, 'g'), ' '));
-  const request = notify && (DROP.test(text) || GOES_BELOW.test(text) || conditionalPrice || /\bprice[- ](?:drop\s+)?alert|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert/.test(text));
-  const interest = !notify && CONDITIONAL.test(text) && (DROP.test(text) || WERE_CHEAPER.test(text));
+  const request = notify && (DROP.test(text) || GOES_BELOW.test(text) || conditionalPrice || watching || editing || /\bprice[- ](?:drop\s+)?alert|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert/.test(text));
+  const interest = !notify && !ending && CONDITIONAL.test(text) && (DROP.test(text) || WERE_CHEAPER.test(text));
+  // An impossible amount ("-900", "$50") is left out rather than misread ("-900" isn't 900); the chat asks again.
+  const amounts = checkAmounts(text);
   if (request || interest) {
     const perBedAlert = PER_BED.test(text);
     const totalAlert = TOTAL.test(text);
-    const below = takeBudget(text).amount;
+    const below = amounts.invalid ? undefined : takeBudget(text).amount;
     const alert: AlertRequest = {
       kind: request ? 'request' : 'interest',
       listing: alertListing(text),
       below,
-      // A price without a basis keeps the active search's basis: after "$1,200 per bed", "below 1000" is per bed.
-      // Saying both "total" and "per bed" leaves it open, so the alert asks which one.
-      basis: perBedAlert && totalAlert ? undefined
-        : perBedAlert ? 'per_bed' : totalAlert ? 'total'
-          : below !== undefined ? context.filters?.budget?.basis : undefined,
+      // Only a basis the message states. Saying both "total" and "per bed" leaves it open, so the alert asks which one.
+      // (A search's budget basis is not an alert's: priceAlerts decides from the listing and, for results on screen, the search.)
+      basis: perBedAlert && totalAlert ? undefined : perBedAlert ? 'per_bed' : totalAlert ? 'total' : undefined,
+      update: editing || undefined,
+      basisOpen: perBedAlert && totalAlert ? true : undefined,
     };
     return { alert: Object.fromEntries(Object.entries(alert).filter(([, value]) => value !== undefined)) as AlertRequest };
   }
@@ -240,7 +382,9 @@ export const interpretLocally: SearchInterpreter = (message, context) => {
   // A room's price is its rent per bed.
   const perBed = roomsOnly || PER_BED.test(text);
   const total = TOTAL.test(text);
-  const budget = takeBudget(text);
+  // A range searches up to its upper limit (there's no minimum-rent filter; the chat says so).
+  const budget = amounts.invalid ? { amount: undefined, rest: takeBudget(text).rest }
+    : amounts.range ? { amount: amounts.range.max, rest: text.replace(amounts.range.text, ' ') } : takeBudget(text);
   const beds = takeBeds(budget.rest);
   const parsed: ParsedSearch = {
     area: findArea(beds.rest, context.knownAreas, HOUSING_WORDS.test(text)),
@@ -249,8 +393,8 @@ export const interpretLocally: SearchInterpreter = (message, context) => {
     rentBasis: roomsOnly ? 'per_bed' : perBed !== total ? (perBed ? 'per_bed' : 'total') : undefined,
     roomsOnly: roomsOnly || undefined,
     listingType: /\bsub-?(?:leases?|lets?|letting)\b/.test(text) ? 'Sublease' : undefined,
-    furnished: /\bfurnished\b/.test(text.replace(/\bunfurnished\b/g, '')) || undefined,
-    pets: (/\bpets?\b|\bdogs?\b|\bcats?\b/.test(text) && !/\bno\s+pets?\b/.test(text)) || undefined,
+    furnished: preference(text.replace(/\bunfurnished\b/g, ''), /\bfurnished\b/),
+    pets: preference(text, /\bpets?\b|\bdogs?\b|\bcats?\b/, /\bno\s+pets?\b/),
     refine: REFINE.test(text) || undefined,
     show: CHEAPEST.test(text) ? 'cheapest' : undefined,
   };

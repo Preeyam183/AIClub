@@ -79,7 +79,7 @@ describe('a prepared email that becomes outdated before its first attempt', () =
     expect((await t.run({ provider: t.resend.provider })).accepted).toEqual([]);
   });
 
-  it.each([1900, 1950])('price goes back up to $%i (not below $1,900): sends nothing', async price => {
+  it.each([1900, 1950])('price goes back up to $%i (not below the 1,900 threshold): sends nothing', async price => {
     const t = await prepared();
     await t.editListing({ price });
     const result = await t.run({ provider: t.resend.provider });
