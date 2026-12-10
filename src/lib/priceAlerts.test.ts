@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { demoListings } from '../data/demo';
 import { marketFixtures } from './rentalSearchFixtures';
-import { ALERT_MARKET_ONLY, ALERT_READY_TO_SAVE, alertThreshold, ALERT_DRAFT_KEY, ALERT_DRAFT_TTL_MS, ALERT_LISTING_GONE, ALERT_NOT_SET, alertDraftReady, recoverAlertAfterSignIn, ALERT_OPTIONS, ROOM_PRICE_OPTIONS, alertAccount, alertCondition, alertTriggers, bindAlertDraft, claimAlertDraft, LEGACY_ALERT_DRAFT_KEY, restoreAlertDraft, resumeAlertAfterSignIn, saveAlertDraft } from './priceAlerts';
+import { ALERT_READY_TO_SAVE, alertThreshold, ALERT_DRAFT_KEY, ALERT_DRAFT_TTL_MS, ALERT_LISTING_GONE, ALERT_NOT_SET, alertDraftReady, recoverAlertAfterSignIn, alertAccount, alertCondition, alertTriggers, bindAlertDraft, claimAlertDraft, LEGACY_ALERT_DRAFT_KEY, restoreAlertDraft, resumeAlertAfterSignIn, saveAlertDraft, cantWatchText, PREVIEW_OPTIONS } from './priceAlerts';
 import type { AlertAccount, DraftClaim } from './priceAlerts';
 import { createRemoteInterpreter } from './rentalSearchApi';
 import { replyToRenter } from './searchChat';
@@ -11,7 +11,17 @@ import { interpretLocally } from './searchInterpreter';
 import type { SearchInterpreter } from './searchInterpreter';
 import type { Listing } from '../types';
 
-const listings: Listing[] = [...demoListings, ...marketFixtures];
+// Alerts can only watch places posted on RentCheck, so these tests post 66 Sicard St and two units at
+// 205 Easton Ave on RentCheck (no outside source). The bundled 66 Sicard listing from another site is
+// left out; the other bundled listings stay and can't be watched.
+function postedListing(id: string, address: string, price: number, beds: number, neighborhood: string): Listing {
+  return { ...demoListings.find(item => item.id === 'college-avenue')!, id, title: `Posted at ${address}`, address, price, beds, neighborhood, listing_type: 'Lease', amenities: [] };
+}
+const SICARD = postedListing('33333333-3333-4333-8333-333333333333', '66 Sicard St', 2400, 2, 'College Ave');
+const EASTON_2BR = postedListing('44444444-4444-4444-8444-444444444444', '205 Easton Ave', 2100, 2, 'Easton Ave');
+const EASTON_STUDIO = postedListing('55555555-5555-4555-8555-555555555555', '205 Easton Ave', 2200, 0, 'Easton Ave');
+const marketListing = (id: string) => marketFixtures.find(item => item.id === id)!;
+const listings: Listing[] = [...demoListings, ...marketFixtures.filter(item => item.id !== 'nb-och-66-sicard'), SICARD, EASTON_2BR, EASTON_STUDIO];
 const VERIFIED: AlertAccount = { email: 'renter.one@example.edu', emailVerified: true };
 const NOW = Date.parse('2026-12-03T15:00:00Z');
 const OWNER = '11111111-1111-4111-8111-111111111111';
@@ -49,7 +59,8 @@ describe('implied price-drop request', () => {
   it('offers an alert for the listing on screen and waits for a yes before preparing it', async () => {
     const { replies, state } = await converse(VERIFIED, 'One bedroom near College Ave under $2,000', 'lowest price', 'I’d consider this place if the rent drops');
     expect(replies[1].kind === 'results' && replies[1].matches.map(match => match.listing.id)).toEqual(['college-avenue']);
-    expect(replies[2]).toEqual({ kind: 'question', text: 'Want me to email you if the listed rent for 18 College Avenue drops?', options: ALERT_OPTIONS });
+    // Demo mode: saving isn't connected, so the question offers a preview, not an email.
+    expect(replies[2]).toEqual({ kind: 'question', text: 'Want to see a price-drop alert preview for 18 College Avenue? Saving alerts isn’t connected here, so nothing will be sent.', options: PREVIEW_OPTIONS });
     expect(state.alert).toMatchObject({ asked: 'consent', draft: { listingId: 'college-avenue', consented: false } });
   });
 
@@ -66,11 +77,12 @@ describe('implied price-drop request', () => {
     expect(state.alert).toBeUndefined();
   });
 
-  it('asks which listing when several are on screen, then still waits for a yes', async () => {
-    const { replies } = await converse(VERIFIED, 'Two bedrooms near College Ave up to $1,200 per bed', 'I would consider it if the price drops', '2-bedroom at 66 Sicard St · $2,400');
-    expect(replies[1]).toMatchObject({ kind: 'question', text: 'Which listing should I watch?' });
-    expect(replies[1].kind === 'question' && replies[1].options).toHaveLength(4);
-    expect(replies[2]).toMatchObject({ kind: 'question', text: 'Want me to email you if the listed rent for 2-bedroom at 66 Sicard St drops?' });
+  it('asks which listing when several are on screen, offering only ones RentCheck can watch, then still waits for a yes', async () => {
+    const { replies } = await converse(VERIFIED, 'Two bedrooms near College Ave up to $1,200 per bed', 'I would consider it if the price drops', '66 Sicard St · $2,400');
+    expect(replies[0].kind === 'results' && replies[0].total).toBe(4);
+    // Three of the four are from other sites.
+    expect(replies[1]).toEqual({ kind: 'question', text: 'Which listing should I watch?', options: ['66 Sicard St · $2,400'] });
+    expect(replies[2]).toMatchObject({ kind: 'question', text: 'Want to see a price-drop alert preview for 66 Sicard St? Saving alerts isn’t connected here, so nothing will be sent.' });
   });
 });
 
@@ -78,25 +90,23 @@ describe('direct price-drop request', () => {
   it('treats the request as consent and prepares the alert with the listing, threshold and basis', async () => {
     const { replies, state } = await converse(VERIFIED, 'Notify me if 66 Sicard drops below $1,100 per bed');
     expect(replies).toHaveLength(1);
-    expect(previewOf(replies[0])).toEqual({ id: 'nb-och-66-sicard', below: 1100, basis: 'per_bed', current: 1200, email: 'renter.one@example.edu' });
+    expect(previewOf(replies[0])).toEqual({ id: SICARD.id, below: 1100, basis: 'per_bed', current: 1200, email: 'renter.one@example.edu' });
     expectNotClaimedSet(replies[0]);
     expect(state.alert).toBeUndefined();
-    if (replies[0].kind === 'alert-preview') {
-      expect(alertCondition(replies[0].preview)).toBe('the listed rent drops below $1,100 per bed');
-      expect(replies[0].preview.price.starting).toBe(true);
-    }
+    if (replies[0].kind === 'alert-preview') expect(alertCondition(replies[0].preview)).toBe('the listed rent drops below $1,100 per bed');
   });
 
-  it('prompts a signed-out renter to sign in, then uses their verified email without asking again', async () => {
+  it('keeps a signed-out renter’s alert for sign-in without promising an email (demo mode), then uses their verified email', async () => {
     const { last, state } = await converse(null, 'Notify me if 66 Sicard drops below $1,100 per bed');
-    expect(previewOf(last)).toMatchObject({ id: 'nb-och-66-sicard', below: 1100, basis: 'per_bed', email: null });
-    expect(last.text).toContain('Sign in so I know where to email you.');
+    expect(previewOf(last)).toMatchObject({ id: SICARD.id, below: 1100, basis: 'per_bed', email: null });
+    // Saving isn't connected, so there's no "sign in so I know where to email you" (see “which alerts can be saved”).
+    expect(last.text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_NOT_SET}`);
     expectNotClaimedSet(last);
     expect(state.alert?.asked).toBe('signIn');
 
     const resumed = resumeAlertAfterSignIn(state.alert, { listings, account: VERIFIED });
     expect(resumed?.alert).toBeUndefined();
-    expect(previewOf(resumed!.reply)).toMatchObject({ id: 'nb-och-66-sicard', below: 1100, email: 'renter.one@example.edu' });
+    expect(previewOf(resumed!.reply)).toMatchObject({ id: SICARD.id, below: 1100, email: 'renter.one@example.edu' });
   });
 
   it('does not use an unverified address (such as the demo account)', async () => {
@@ -104,7 +114,7 @@ describe('direct price-drop request', () => {
     expect(demo).toEqual({ email: 'you@example.com', emailVerified: false });
     const { last, state } = await converse(demo, 'Notify me if 66 Sicard drops below $1,100 per bed');
     expect(previewOf(last).email).toBeNull();
-    expect(last.text).toContain('Alerts go to a verified email address');
+    expect(last.text).not.toMatch(/email you|where it goes/);
     expect(resumeAlertAfterSignIn(state.alert, { listings, account: demo })).toBeNull();
     expect(alertAccount({ email: 'renter.one@example.edu', email_confirmed_at: '2026-11-20T10:00:00Z' })).toEqual(VERIFIED);
   });
@@ -119,33 +129,32 @@ describe('direct price-drop request', () => {
 describe('missing or ambiguous details', () => {
   it('asks whether a price is total or per bed for a multi-bedroom listing, then prepares the alert', async () => {
     const { replies } = await converse(VERIFIED, 'Notify me if 66 Sicard drops below $1,100', 'Rent per bed');
-    expect(replies[0]).toEqual({ kind: 'question', text: 'Is $1,100 the total rent or rent per bed for 2-bedroom at 66 Sicard St?', options: ['Total rent', 'Rent per bed'] });
-    expect(previewOf(replies[1])).toEqual({ id: 'nb-och-66-sicard', below: 1100, basis: 'per_bed', current: 1200, email: 'renter.one@example.edu' });
+    expect(replies[0]).toEqual({ kind: 'question', text: 'Is $1,100 the total rent or rent per bed for 66 Sicard St?', options: ['Total rent', 'Rent per bed'] });
+    expect(previewOf(replies[1])).toEqual({ id: SICARD.id, below: 1100, basis: 'per_bed', current: 1200, email: 'renter.one@example.edu' });
   });
 
   it('asks which listing when none is named or on screen', async () => {
     const { replies } = await converse(VERIFIED, 'Email me if the rent drops', '66 Sicard St');
-    expect(replies[0]).toEqual({ kind: 'question', text: 'Which listing should I watch? Give its address, like “66 Sicard St”.', options: [] });
-    expect(previewOf(replies[1])).toEqual({ id: 'nb-och-66-sicard', below: null, basis: 'total', current: 2400, email: 'renter.one@example.edu' });
+    expect(replies[0]).toEqual({ kind: 'question', text: 'Which listing should I watch? Give the address of a place posted on RentCheck.', options: [] });
+    expect(previewOf(replies[1])).toEqual({ id: SICARD.id, below: null, basis: 'total', current: 2400, email: 'renter.one@example.edu' });
   });
 
-  it('offers choices when an address matches several listings', async () => {
-    const { replies } = await converse(VERIFIED, 'Let me know if 205 Easton drops', '2-bedroom at 205 Easton Ave · $2,100');
-    expect(replies[0].kind === 'question' && replies[0].options).toEqual([
-      '2-bedroom at 205 Easton Ave · $2,100', 'Studio at 205 Easton Ave · $2,200', '1-bedroom at 205 Easton Ave · $2,550', '2-bedroom at 205 Easton Ave · $3,600',
-    ]);
-    expect(previewOf(replies[1])).toMatchObject({ id: 'nb-och-205-easton', below: null, basis: 'total' });
+  it('offers choices when an address matches several listings, leaving out the ones from other sites', async () => {
+    const { replies } = await converse(VERIFIED, 'Let me know if 205 Easton drops', '205 Easton Ave · $2,100');
+    // Four of the six listings at 205 Easton Ave come from other sites.
+    expect(replies[0].kind === 'question' && replies[0].options).toEqual(['205 Easton Ave · $2,100', '205 Easton Ave · $2,200']);
+    expect(previewOf(replies[1])).toMatchObject({ id: EASTON_2BR.id, below: null, basis: 'total' });
   });
 
   it('asks for a lower price when the listing already meets it', async () => {
     const { replies } = await converse(VERIFIED, 'Notify me if 66 Sicard drops below $1,300 per bed', '$1,150');
-    expect(replies[0]).toMatchObject({ kind: 'question', text: '2-bedroom at 66 Sicard St is already listed at $1,200 per bed, below $1,300. What lower price should I watch for?' });
+    expect(replies[0]).toMatchObject({ kind: 'question', text: '66 Sicard St is already listed at $1,200 per bed, below $1,300. What lower price should I watch for?' });
     expect(previewOf(replies[1])).toMatchObject({ below: 1150, basis: 'per_bed' });
   });
 
   it('says when it can’t find the listing', async () => {
     const { last } = await converse(VERIFIED, 'Notify me if Seattle Loft drops');
-    expect(last.text).toBe('I couldn’t find a listing matching “seattle loft”. Which listing should I watch? Give its address, like “66 Sicard St”.');
+    expect(last.text).toBe('I couldn’t find a listing matching “seattle loft”. Which listing should I watch? Give the address of a place posted on RentCheck.');
   });
 });
 
@@ -162,7 +171,7 @@ describe('price-drop alerts through Gemini (mocked)', () => {
   it('prepares a direct request Gemini read', async () => {
     const { interpret } = mockService({ alert: { kind: 'request', listing: '66 Sicard', below: 1100, basis: 'per_bed' } });
     const { last } = await converseWith(interpret, VERIFIED, 'Could you ping me should 66 Sicard ever go under 1100 a bed?');
-    expect(previewOf(last)).toMatchObject({ id: 'nb-och-66-sicard', below: 1100, basis: 'per_bed' });
+    expect(previewOf(last)).toMatchObject({ id: SICARD.id, below: 1100, basis: 'per_bed' });
   });
 
   it('tells Gemini which question is open, and needs its yes', async () => {
@@ -172,10 +181,11 @@ describe('price-drop alerts through Gemini (mocked)', () => {
       { answer: 'yes' },
     );
     const { replies } = await converseWith(interpret, VERIFIED, 'heads up on 66 Sicard price changes please', 'actually I’d only take 66 Sicard St if it got cheaper', 'go for it');
-    expect(previewOf(replies[0]).id).toBe('nb-och-66-sicard');
-    expect(replies[1]).toMatchObject({ kind: 'question', text: 'Want me to email you if the listed rent for 2-bedroom at 66 Sicard St drops?' });
-    expect(sent[2].context.pendingQuestion).toEqual({ kind: 'alertConsent', text: 'Want me to email you if the listed rent for 2-bedroom at 66 Sicard St drops?' });
-    expect(previewOf(replies[2])).toMatchObject({ id: 'nb-och-66-sicard', below: null, basis: 'total' });
+    expect(previewOf(replies[0]).id).toBe(SICARD.id);
+    const consent = 'Want to see a price-drop alert preview for 66 Sicard St? Saving alerts isn’t connected here, so nothing will be sent.';
+    expect(replies[1]).toMatchObject({ kind: 'question', text: consent });
+    expect(sent[2].context.pendingQuestion).toEqual({ kind: 'alertConsent', text: consent });
+    expect(previewOf(replies[2])).toMatchObject({ id: SICARD.id, below: null, basis: 'total' });
   });
 });
 
@@ -188,7 +198,7 @@ describe('“below $X” means strictly less than $X', () => {
 
   it('accepts a threshold equal to today’s price, per bed or total', async () => {
     const perBed = await converse(VERIFIED, 'Notify me if 66 Sicard drops below $1,200 per bed');
-    expect(previewOf(perBed.last)).toEqual({ id: 'nb-och-66-sicard', below: 1200, basis: 'per_bed', current: 1200, email: 'renter.one@example.edu' });
+    expect(previewOf(perBed.last)).toEqual({ id: SICARD.id, below: 1200, basis: 'per_bed', current: 1200, email: 'renter.one@example.edu' });
     expectNotClaimedSet(perBed.last);
     if (perBed.last.kind === 'alert-preview') expect(alertCondition(perBed.last.preview)).toBe('the listed rent drops below $1,200 per bed');
     const total = await converse(VERIFIED, 'Notify me if 66 Sicard drops below $2,400 total');
@@ -197,34 +207,19 @@ describe('“below $X” means strictly less than $X', () => {
 
   it('asks for a lower number only when today’s price is already under it', async () => {
     const { last } = await converse(VERIFIED, 'Notify me if 66 Sicard drops below $1,201 per bed');
-    expect(last).toMatchObject({ kind: 'question', text: '2-bedroom at 66 Sicard St is already listed at $1,200 per bed, below $1,201. What lower price should I watch for?' });
+    expect(last).toMatchObject({ kind: 'question', text: '66 Sicard St is already listed at $1,200 per bed, below $1,201. What lower price should I watch for?' });
   });
 });
 
-describe('total rent asked for on a listing that only publishes a room price', () => {
-  const EXPLAIN = 'Room at 73 Huntington St only lists a room price ($982 per bed), not a total rent, so I can’t watch the total. Want me to track the per-bed price instead?';
-
-  it('explains and asks before tracking the per-bed price', async () => {
-    const { replies, state } = await converse(VERIFIED, 'Email me if the total rent at 73 Huntington drops');
-    expect(replies[0]).toEqual({ kind: 'question', text: EXPLAIN, options: ROOM_PRICE_OPTIONS });
-    expect(state.alert?.asked).toBe('roomPrice');
-    const yes = await converse(VERIFIED, 'Email me if the total rent at 73 Huntington drops', 'Yes, track per bed');
-    expect(previewOf(yes.last)).toEqual({ id: 'nb-och-73-huntington', below: null, basis: 'per_bed', current: 982, email: 'renter.one@example.edu' });
-    expectNotClaimedSet(yes.last);
-  });
-
-  it('asks for a per-bed number when they gave a total, since it doesn’t carry over', async () => {
-    const { replies } = await converse(VERIFIED, 'Email me if the total rent at 73 Huntington drops below $2,000', 'yes', '$950');
-    expect(replies[0]).toEqual({ kind: 'question', text: EXPLAIN, options: ROOM_PRICE_OPTIONS });
-    expect(replies[1]).toEqual({ kind: 'question', text: 'What per-bed price should I watch for? Room at 73 Huntington St is $982 per bed now.', options: [] });
-    expect(previewOf(replies[2])).toMatchObject({ id: 'nb-och-73-huntington', below: 950, basis: 'per_bed' });
-  });
-
-  it('prepares nothing if they decline, and doesn’t ask when total rent wasn’t requested', async () => {
-    const declined = await converse(VERIFIED, 'Email me if the total rent at 73 Huntington drops', 'No thanks');
-    expect(declined.last).toEqual({ kind: 'help', text: 'Okay, no alert. What kind of place are you looking for?' });
-    const plain = await converse(VERIFIED, 'Email me if 73 Huntington drops below $950');
-    expect(previewOf(plain.last)).toMatchObject({ id: 'nb-och-73-huntington', below: 950, basis: 'per_bed' });
+describe('a listing that only publishes a room price', () => {
+  // Only listings from other sites publish a room price, and RentCheck can't watch those, so the
+  // room-price questions ("track the per-bed price instead?") can't come up with today's listings.
+  it('says it can’t watch it instead of offering an email', async () => {
+    for (const message of ['Email me if the total rent at 73 Huntington drops', 'Email me if 73 Huntington drops below $950']) {
+      const { last, state } = await converse(VERIFIED, message);
+      expect(last).toEqual({ kind: 'help', text: cantWatchText([marketListing('nb-och-73-huntington')]) });
+      expect(state.alert).toBeUndefined();
+    }
   });
 });
 
@@ -247,7 +242,7 @@ describe('coming back from an email sign-in link', () => {
 
   it('keeps only the short-lived draft fields: no email, no message text', async () => {
     const storage = await signedOutDraft();
-    expect(stored(storage)).toEqual({ listingId: 'nb-och-66-sicard', basis: 'per_bed', below: 1100, expires: NOW + ALERT_DRAFT_TTL_MS });
+    expect(stored(storage)).toEqual({ listingId: SICARD.id, basis: 'per_bed', below: 1100, expires: NOW + ALERT_DRAFT_TTL_MS });
     expect(storage.items.get(ALERT_DRAFT_KEY)).not.toMatch(/@|Notify|Sicard drops/);
   });
 
@@ -255,12 +250,12 @@ describe('coming back from an email sign-in link', () => {
     const storage = await signedOutDraft();
     await bindAlertDraft(storage, ' Renter.One@Example.edu ', NOW);
     const bound = stored(storage);
-    expect(bound).toEqual({ listingId: 'nb-och-66-sicard', basis: 'per_bed', below: 1100, expires: NOW + ALERT_DRAFT_TTL_MS,
+    expect(bound).toEqual({ listingId: SICARD.id, basis: 'per_bed', below: 1100, expires: NOW + ALERT_DRAFT_TTL_MS,
       signIn: { salt: expect.stringMatching(/^[0-9a-f]{32}$/), digest: expect.stringMatching(/^[0-9a-f]{64}$/) } });
     expect(storage.items.get(ALERT_DRAFT_KEY)).not.toMatch(/renter|example|@/i);
     // Case and spaces don't matter; the hash goes once the account has claimed it.
     expect(await claimAlertDraft(storage, { id: OWNER, email: 'renter.one@example.edu' }, NOW)).toBe('mine');
-    expect(stored(storage)).toEqual({ listingId: 'nb-och-66-sicard', basis: 'per_bed', below: 1100, expires: NOW + ALERT_DRAFT_TTL_MS, claimedBy: OWNER });
+    expect(stored(storage)).toEqual({ listingId: SICARD.id, basis: 'per_bed', below: 1100, expires: NOW + ALERT_DRAFT_TTL_MS, claimedBy: OWNER });
     // Each draft gets its own salt.
     const again = await signedOutDraft();
     await bindAlertDraft(again, 'renter.one@example.edu', NOW);
@@ -271,7 +266,7 @@ describe('coming back from an email sign-in link', () => {
     const storage = await claimedDraft();
     const turn = restoreAlertDraft(storage, { listings, account: VERIFIED }, 'ready', OWNER, NOW + 10 * 60 * 1000);
     expect(turn?.alert).toBeUndefined();
-    expect(previewOf(turn!.reply)).toEqual({ id: 'nb-och-66-sicard', below: 1100, basis: 'per_bed', current: 1200, email: 'renter.one@example.edu' });
+    expect(previewOf(turn!.reply)).toEqual({ id: SICARD.id, below: 1100, basis: 'per_bed', current: 1200, email: 'renter.one@example.edu' });
     expect(turn!.reply.text).toBe(`Welcome back. Here’s the price-drop alert you started before signing in. ${ALERT_NOT_SET}`);
     expectNotClaimedSet(turn!.reply);
     expect(storage.items.has(ALERT_DRAFT_KEY)).toBe(false);
@@ -309,7 +304,7 @@ describe('coming back from an email sign-in link', () => {
 
   it('discards legacy (v1) drafts, which can’t be tied to anyone', async () => {
     const storage = memoryStorage();
-    storage.setItem(LEGACY_ALERT_DRAFT_KEY, JSON.stringify({ listingId: 'nb-och-66-sicard', basis: 'per_bed', below: 1100, expires: NOW + 1000 }));
+    storage.setItem(LEGACY_ALERT_DRAFT_KEY, JSON.stringify({ listingId: SICARD.id, basis: 'per_bed', below: 1100, expires: NOW + 1000 }));
     expect(await claimAlertDraft(storage, { id: OWNER, email: 'renter.one@example.edu' }, NOW)).toBe('none');
     expect(restoreAlertDraft(storage, { listings, account: VERIFIED }, 'ready', OWNER, NOW)).toBeNull();
     expect(storage.items.size).toBe(0);
@@ -327,8 +322,14 @@ describe('coming back from an email sign-in link', () => {
     const storage = await signedOutDraft();
     await bindAlertDraft(storage, 'renter.one@example.edu', NOW + 50 * 60 * 1000);
     expect(stored(storage).expires).toBe(NOW + ALERT_DRAFT_TTL_MS);
-    expect(await claimAlertDraft(storage, { id: OWNER, email: 'renter.one@example.edu' }, NOW + ALERT_DRAFT_TTL_MS + 1)).toBe('none');
+    // The renter it was tied to is told it expired ('expired'); it's removed either way.
+    expect(await claimAlertDraft(storage, { id: OWNER, email: 'renter.one@example.edu' }, NOW + ALERT_DRAFT_TTL_MS + 1)).toBe('expired');
     expect(storage.items.has(ALERT_DRAFT_KEY)).toBe(false);
+    // Anyone else signing in on this browser later hears nothing about it.
+    const other = await signedOutDraft();
+    await bindAlertDraft(other, 'renter.one@example.edu', NOW);
+    expect(await claimAlertDraft(other, { id: OTHER, email: 'someone.else@example.edu' }, NOW + ALERT_DRAFT_TTL_MS + 1)).toBe('none');
+    expect(other.items.has(ALERT_DRAFT_KEY)).toBe(false);
     const claimed = await claimedDraft();
     expect(restoreAlertDraft(claimed, { listings, account: VERIFIED }, 'ready', OWNER, NOW + ALERT_DRAFT_TTL_MS + 1)).toBeNull();
     expect(claimed.items.has(ALERT_DRAFT_KEY)).toBe(false);
@@ -336,11 +337,11 @@ describe('coming back from an email sign-in link', () => {
 
   it('drops tampered drafts', async () => {
     for (const bad of [
-      { listingId: 'nb-och-66-sicard', basis: 'per_bed', expires: NOW + 1000, email: 'someone@example.com' },
-      { listingId: 'nb-och-66-sicard', basis: 'weekly', expires: NOW + 1000, claimedBy: OWNER },
-      { listingId: 'nb-och-66-sicard', basis: 'total', expires: NOW + 10 * ALERT_DRAFT_TTL_MS, claimedBy: OWNER },
-      { listingId: 'nb-och-66-sicard', basis: 'total', expires: NOW + 1000, claimedBy: OWNER, signIn: { salt: '0'.repeat(32), digest: '0'.repeat(64) } },
-      { listingId: 'nb-och-66-sicard', basis: 'total', expires: NOW + 1000, signIn: { salt: 'x', digest: 'y' } },
+      { listingId: SICARD.id, basis: 'per_bed', expires: NOW + 1000, email: 'someone@example.com' },
+      { listingId: SICARD.id, basis: 'weekly', expires: NOW + 1000, claimedBy: OWNER },
+      { listingId: SICARD.id, basis: 'total', expires: NOW + 10 * ALERT_DRAFT_TTL_MS, claimedBy: OWNER },
+      { listingId: SICARD.id, basis: 'total', expires: NOW + 1000, claimedBy: OWNER, signIn: { salt: '0'.repeat(32), digest: '0'.repeat(64) } },
+      { listingId: SICARD.id, basis: 'total', expires: NOW + 1000, signIn: { salt: 'x', digest: 'y' } },
       'not json',
     ]) {
       const storage = memoryStorage();
@@ -453,20 +454,25 @@ describe('which alerts can be saved', () => {
     expect(alertTriggers(667, alertThreshold(reply.preview))).toBe(false);
   });
 
-  it('keeps bundled market listings in preview mode, even for verified renters', async () => {
+  it('never offers an alert on a bundled market listing, even for verified renters', async () => {
     for (const account of [VERIFIED, null]) {
       const { reply, state } = await ask(account, 'Notify me if 66 Sicard drops below $1,100 per bed');
-      if (reply.kind !== 'alert-preview') throw new Error(reply.text);
-      expect(reply.preview.saving).toBe('market');
-      expect(reply.text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_MARKET_ONLY}`);
-      expect(state.alert).toBeUndefined(); // nothing to sign in for, so no draft is kept
+      expect(reply).toEqual({ kind: 'help', text: cantWatchText([marketListing('nb-och-66-sicard')]) });
+      expect(reply.text).toBe('I can’t watch the price of 2-bedroom at 66 Sicard St. It’s listed on another site, and RentCheck can only track rent changes for places posted on RentCheck. Check the listing’s source page for price changes.');
+      expect(state.alert).toBeUndefined();
     }
   });
 
-  it('asks a signed-out renter to sign in before saving a posted listing’s alert', async () => {
+  it('asks a renter whose account has no verified email to sign in with one', async () => {
+    const { reply } = await ask(alertAccount({ email: 'you@example.com' }), 'Notify me if 42 Maple drops below $1,900 total');
+    expect(reply.text).toBe('Here’s a preview of your price-drop alert. Alerts go to a verified email address, and this account doesn’t have one. Sign in with your email to choose where it goes. It isn’t saved yet.');
+  });
+
+  it('asks a signed-out renter for their email (or Google) before saving a posted listing’s alert', async () => {
     const { reply, state } = await ask(null, 'Notify me if 42 Maple drops below $1,900 total');
     expect(reply.kind === 'alert-preview' && reply.preview.saving).toBe('saveable');
-    expect(reply.text).toBe('Here’s a preview of your price-drop alert. Sign in so I know where to email you. It isn’t saved yet.');
+    // Guests can now type their email right in the chat, instead of only signing in.
+    expect(reply.text).toBe('Here’s a preview of your price-drop alert. To save it, type your email and I’ll send a link to confirm it’s yours, or sign in with Google. It isn’t saved yet.');
     expect(state.alert?.asked).toBe('signIn');
   });
 });
@@ -484,61 +490,52 @@ describe('a misspelled price-drop request after a per-bed search (local rules)',
     return { state, replies };
   }
 
-  it('reads “lmk when prioce hoes below 1000” as an alert at $1,000 per bed, asks which listing, and keeps asking after “email me”', async () => {
+  it('reads “lmk when prioce hoes below 1000” as an alert at $1,000 per bed, offers only the listing RentCheck can watch, and keeps asking after “email me”', async () => {
     const first = await chat(SEARCH);
     const [results] = first.replies;
     if (results.kind !== 'results') throw new Error(`expected results, got ${results.kind}: ${results.text}`);
     expect(results.criteria).toEqual({ area: 'College Ave', beds: { min: 2, max: 2 }, budget: { max: 1200, basis: 'per_bed' } });
-    expect(results.total).toBeGreaterThan(1);
-    // An imported listing whose per-bed rent is still at or above $1,000, so an alert below $1,000 makes sense.
-    const index = results.matches.findIndex(match => match.listing.source && (match.price.perBed ?? 0) >= 1000);
-    expect(index).toBeGreaterThanOrEqual(0);
 
     const { replies, state } = await chat(SEARCH, 'lmk when prioce hoes below 1000', 'email me');
     const [, ask, askAgain] = replies;
-    if (ask.kind !== 'question') throw new Error(`expected a question, got ${ask.kind}: ${ask.text}`);
-    expect(ask.text).toBe('Which listing should I watch?');
-    expect(ask.options).toHaveLength(Math.min(results.matches.length, 5));
+    expect(ask).toEqual({ kind: 'question', text: 'Which listing should I watch?', options: ['66 Sicard St · $2,400'] });
     expect(askAgain).toEqual(ask);
     expect(state.alert).toMatchObject({ asked: 'listing', draft: { consented: true, below: 1000, basis: 'per_bed' } });
 
-    const chosen = await chat(SEARCH, 'lmk when prioce hoes below 1000', 'email me', ask.options[index]);
+    const chosen = await chat(SEARCH, 'lmk when prioce hoes below 1000', 'email me', '66 Sicard St · $2,400');
     const preview = chosen.replies[3];
-    expect(previewOf(preview)).toMatchObject({ id: results.matches[index].listing.id, below: 1000, basis: 'per_bed' });
-    expect(preview.kind === 'alert-preview' && preview.preview.saving).toBe('market');
-    expect(preview.text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_MARKET_ONLY}`);
+    expect(previewOf(preview)).toEqual({ id: SICARD.id, below: 1000, basis: 'per_bed', current: 1200, email: 'renter.one@example.edu' });
+    expect(preview.kind === 'alert-preview' && preview.preview.saving).toBe('saveable');
     // The whole conversation, word for word.
     const said = chosen.replies.map(reply => reply.kind === 'question' ? { text: reply.text, options: reply.options }
       : reply.kind === 'results' ? { text: reply.text, listings: reply.matches.map(match => listingName(match.listing)) } : { text: reply.text });
-    const options = ['2-bedroom at 130 Easton · $2,000', '2-bedroom at 205 Easton Ave · $2,100', '2-bedroom at 10 Landing Lane · $2,270', '2-bedroom at 66 Sicard St · $2,400'];
+    const options = ['66 Sicard St · $2,400'];
     expect(said).toEqual([
       { text: '4 listings match 2 bedrooms near College Ave, up to $1,200 per bed. “Starting at” prices are the low end of a range, so confirm the exact unit price with the landlord.',
-        listings: ['2-bedroom at 130 Easton', '2-bedroom at 205 Easton Ave', '2-bedroom at 10 Landing Lane', '2-bedroom at 66 Sicard St'] },
+        listings: ['2-bedroom at 130 Easton', '2-bedroom at 205 Easton Ave', '2-bedroom at 10 Landing Lane', '66 Sicard St'] },
       { text: 'Which listing should I watch?', options },
       { text: 'Which listing should I watch?', options },
-      { text: `Here’s a preview of your price-drop alert. ${ALERT_MARKET_ONLY}` },
+      { text: `Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE}` },
     ]);
-    expect(listingName(results.matches[index].listing)).toBe('2-bedroom at 130 Easton');
-    expect(previewOf(preview)).toMatchObject({ below: 1000, current: 1000, basis: 'per_bed' });
   });
 
   it('asks “total or per bed?” when the alert names both, instead of reusing the search’s per-bed basis', async () => {
-    const options = ['2-bedroom at 130 Easton · $2,000', '2-bedroom at 205 Easton Ave · $2,100', '2-bedroom at 10 Landing Lane · $2,270', '2-bedroom at 66 Sicard St · $2,400'];
+    const options = ['66 Sicard St · $2,400'];
     for (const request of ['lmk when prioce hoes below 1000 total or per bed', 'let me know when the total or per-bed price drops below $1,000']) {
       const { replies, state } = await chat(SEARCH, request, options[0]);
       expect(replies[1]).toMatchObject({ kind: 'question', text: 'Which listing should I watch?', options });
-      expect(replies[2]).toMatchObject({ kind: 'question', text: 'Is $1,000 the total rent or rent per bed for 2-bedroom at 130 Easton?', options: ['Total rent', 'Rent per bed'] });
+      expect(replies[2]).toMatchObject({ kind: 'question', text: 'Is $1,000 the total rent or rent per bed for 66 Sicard St?', options: ['Total rent', 'Rent per bed'] });
       expect(state.alert).toMatchObject({ asked: 'basis', draft: { consented: true, below: 1000 } });
       expect(state.alert?.draft.basis).toBeUndefined();
     }
 
     const perBed = await chat(SEARCH, 'lmk when prioce hoes below 1000 total or per bed', options[0], 'Rent per bed');
-    expect(previewOf(perBed.replies[3])).toMatchObject({ below: 1000, current: 1000, basis: 'per_bed' });
-    expect(perBed.replies[3].text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_MARKET_ONLY}`);
+    expect(previewOf(perBed.replies[3])).toMatchObject({ below: 1000, current: 1200, basis: 'per_bed' });
+    expect(perBed.replies[3].text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE}`);
 
     const total = await chat(SEARCH, 'lmk when prioce hoes below 1000 total or per bed', options[0], 'Total rent');
-    expect(previewOf(total.replies[3])).toMatchObject({ below: 1000, current: 2000, basis: 'total' });
-    expect(total.replies[3].text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_MARKET_ONLY}`);
+    expect(previewOf(total.replies[3])).toMatchObject({ below: 1000, current: 2400, basis: 'total' });
+    expect(total.replies[3].text).toBe(`Here’s a preview of your price-drop alert. ${ALERT_READY_TO_SAVE}`);
   });
 
   it('keeps ordinary budget follow-ups as searches', async () => {

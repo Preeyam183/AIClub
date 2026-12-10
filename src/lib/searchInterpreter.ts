@@ -36,6 +36,10 @@ export interface ParsedSearch {
   refine?: boolean;
   /** "Start over". */
   reset?: boolean;
+  /** Set only by the basic-search fallback (never read from a model): this message was read by the built-in rules because Gemini was unavailable. */
+  basic?: boolean;
+  /** "Under $1,200": the budget excludes the amount itself. Read by rules from the renter's words, never from a model. */
+  under?: boolean;
 }
 
 export type PendingQuestionKind = 'basis' | 'changeOrSkip' | 'newBudget'
@@ -65,7 +69,8 @@ const NUMBER = String.raw`(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s?k\b)?`;
 const BUDGET_PATTERNS = [
   new RegExp(String.raw`\b(?:up\s*to|under|below|less\s+than|at\s+most|no\s+more\s+than|not\s+over|max(?:imum)?(?:\s+of)?|budget(?:\s+(?:is|of))?(?:\s+(?:around|about))?|within|cap(?:ped)?\s+at|cheaper\s+than|lower\s+than|for|around|about|roughly)\s*:?\s*\$?\s?${NUMBER}`, 'g'),
   new RegExp(String.raw`<=?\s*\$?\s?${NUMBER}`, 'g'),
-  new RegExp(String.raw`\$?\s?${NUMBER}\s*(?:or\s+less|or\s+under|or\s+below|max\b|tops\b)`, 'g'),
+  // "1200 max", and "1200 each max" / "1200 per bed tops".
+  new RegExp(String.raw`\$?\s?${NUMBER}\s*(?:(?:each|pp|per\s+(?:bed(?:room)?|person|head|room|month)|a\s+(?:bed|person|head|room|month)|\/\s*(?:bed|person|room|mo|month))\s*)?(?:or\s+less|or\s+under|or\s+below|max\b|tops\b)`, 'g'),
   new RegExp(String.raw`\$\s?${NUMBER}`, 'g'),
   new RegExp(String.raw`\b${NUMBER}\s*(?:dollars|bucks|usd|\/\s*(?:mo|month|bed(?:room)?|person|room)\b|(?:a|per)\s+(?:month|bed(?:room)?|person|room|head)\b)`, 'g'),
 ];
@@ -138,9 +143,82 @@ export function canonicalArea(area: string, knownAreas: string[]): string | unde
 
 const titleCase = (text: string) => text.replace(/\b[a-z]/g, letter => letter.toUpperCase());
 
+const MIN_RENT = 100;
+const MAX_RENT = 100000;
+const numberValue = (value: string, thousands?: string) => Number(value.replace(/,/g, '')) * (thousands ? 1000 : 1);
+
 function readAmount(value: string, thousands?: string) {
-  const amount = Number(value.replace(/,/g, '')) * (thousands ? 1000 : 1);
-  return Number.isFinite(amount) && amount >= 100 && amount <= 100000 ? Math.round(amount) : null;
+  const amount = numberValue(value, thousands);
+  return Number.isFinite(amount) && amount >= MIN_RENT && amount <= MAX_RENT ? Math.round(amount) : null;
+}
+
+/** An amount the renter typed that can't be a monthly rent. `amount` is the number without its sign. */
+export interface InvalidAmount { amount: number; reason: 'negative' | 'too-low' | 'too-high' }
+
+/** Money amounts in a message, read by rules before any interpreter (a model would quietly fix or drop them). */
+export interface AmountCheck {
+  /** The first amount that can't be a rent: negative, under $100 (including $0) or over $100,000. */
+  invalid?: InvalidAmount;
+  /** "between $1,000 and $1,500", "$1,200-$1,500". There's no minimum-rent filter, so only `max` is searched. */
+  range?: { min: number; max: number; text: string };
+}
+
+const AMOUNT = String.raw`(\$\s?)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s?k\b)?`;
+// Words right before a number that make it a budget ("under 50"); "for", "around" and "about" are too loose ("for 2").
+const BUDGET_BEFORE = /(?:\bup\s*to|\bunder|\bbelow|\bless\s+than|\bat\s+most|\bno\s+more\s+than|\bnot\s+over|\bmax(?:imum)?(?:\s+of)?|\bbudget(?:\s+(?:is|of))?(?:\s+(?:around|about))?|\bwithin|\bcap(?:ped)?\s+at|\bcheaper\s+than|\blower\s+than)\s*:?\s*$/;
+// Words right after a number that make it money ("50 dollars", "900 per bed", "1200 each max").
+const MONEY_AFTER = /^\s*(?:dollars|bucks|usd|\/\s*(?:mo|month|bed|bedroom|person|room)\b|(?:a|per)\s+(?:month|bed(?:room)?|person|room|head)\b|each\b|pp\b|total\b|or\s+(?:less|under|below)\b|max\b|tops\b)/;
+// ...and words that make it something else ("2 bedrooms", "5 minutes", "3+").
+const NOT_MONEY_AFTER = /^\s*(?:\+|-?\s*(?:bed(?:room)?s?|br|bd|bdrms?|bdr|baths?|bathrooms?|rooms?|people|persons?|roommates?|tenants?|min(?:ute)?s?|miles?|blocks?|weeks?|months?|years?|days?|hours?|ft|feet|sq|floors?|units?|places?)\b)/;
+const BETWEEN = new RegExp(String.raw`\bbetween\s+${AMOUNT}\s+and\s+${AMOUNT}`, 'g');
+// Not after a digit, so "2-3 bedrooms" and phone numbers aren't read as "2" to "3"; money is checked below.
+const DASH_RANGE = new RegExp(String.raw`(?<![\d.,$])${AMOUNT}\s*(?:-|–|—|\bto\b)\s*${AMOUNT}`, 'g');
+const SIGNED_AMOUNT = new RegExp(String.raw`(?<![\w.,$-])([-−–]\s?)?(\$\s?)?([-−]\s?)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s?k\b)?`, 'g');
+
+function amountProblem(value: number, negative: boolean): InvalidAmount | undefined {
+  if (negative && value > 0) return { amount: value, reason: 'negative' };
+  if (value < MIN_RENT) return { amount: value, reason: 'too-low' };
+  if (value > MAX_RENT) return { amount: value, reason: 'too-high' };
+  return undefined;
+}
+
+/** Reads budget ranges and impossible amounts (negative, $0, $50, $500,000) so they're never silently changed or dropped. */
+export function checkAmounts(message: string): AmountCheck {
+  let text = normalize(message);
+  let range: AmountCheck['range'];
+  for (const pattern of [BETWEEN, DASH_RANGE]) {
+    for (const match of text.matchAll(pattern)) {
+      const [whole, dollarA, a, kA, dollarB, b, kB] = match;
+      const after = text.slice(match.index! + whole.length);
+      const before = text.slice(0, match.index);
+      const values = [numberValue(a, kA), numberValue(b, kB)].sort((x, y) => x - y);
+      if (NOT_MONEY_AFTER.test(after) && !dollarA && !dollarB) continue;
+      const money = dollarA || dollarB || kA || kB || MONEY_AFTER.test(after) || BUDGET_BEFORE.test(before)
+        || (pattern === BETWEEN && values[1] >= MIN_RENT);
+      if (!money) continue;
+      const problem = amountProblem(values[1], false);
+      if (problem) return { invalid: problem };
+      range ??= { min: values[0], max: Math.round(values[1]), text: whole };
+      text = text.replace(whole, ' ');
+    }
+  }
+  for (const match of text.matchAll(SIGNED_AMOUNT)) {
+    const [whole, signBefore, dollar, signAfter, digits, thousands] = match;
+    const after = text.slice(match.index! + whole.length);
+    const before = text.slice(0, match.index);
+    if (!dollar && NOT_MONEY_AFTER.test(after)) continue;
+    if (!(dollar || thousands || MONEY_AFTER.test(after) || BUDGET_BEFORE.test(before))) continue;
+    const problem = amountProblem(numberValue(digits, thousands), Boolean(signBefore || signAfter));
+    if (problem) return range ? { invalid: problem, range } : { invalid: problem };
+  }
+  return range ? { range } : {};
+}
+
+/** "$50 is less than any monthly rent listed on RentCheck." `purpose` words a negative amount for a budget or an alert. */
+export function invalidAmountText({ amount, reason }: InvalidAmount, purpose: 'budget' | 'alert'): string {
+  const shown = `$${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  if (reason === 'negative') return purpose === 'budget' ? `A budget can’t be negative (you wrote −${shown}).` : `A price to watch for can’t be negative (you wrote −${shown}).`;
+  return `${shown} is ${reason === 'too-low' ? 'less' : 'more'} than any monthly rent listed on RentCheck.`;
 }
 
 function takeBudget(text: string): { amount?: number; rest: string } {
@@ -151,6 +229,16 @@ function takeBudget(text: string): { amount?: number; rest: string } {
     }
   }
   return { rest: text };
+}
+
+const UNDER_AMOUNT = new RegExp(String.raw`\b(?:under|below|less\s+than|cheaper\s+than|lower\s+than)\s*:?\s*\$?\s?${NUMBER}`, 'g');
+
+/**
+ * Whether the renter put `amount` as "under $X" ("below", "less than"), which excludes $X itself.
+ * "Up to", "at most", "max", "around", "or less" and a bare amount include it.
+ */
+export function saysUnder(message: string, amount: number): boolean {
+  return [...normalize(message).matchAll(UNDER_AMOUNT)].some(match => readAmount(match[1], match[2]) === amount);
 }
 
 function takeBeds(text: string): { beds?: SearchCriteria['beds']; rest: string } {
@@ -185,6 +273,16 @@ export function shortAnswer(message: string): ParsedSearch['answer'] {
 }
 
 /** Whether the message names bedrooms in a form these rules read: "5 bedrooms", "5BR", "three-bed", "studio". */
+/**
+ * Whether a message says more than one person is renting ("my friend and I", "we", "$1,200 each") without
+ * naming a bedroom count. The rules can't tell whether that means one bedroom each or a shared place, so
+ * basic search asks instead of guessing.
+ */
+export function impliesSeveralPeople(message: string): boolean {
+  const text = normalize(message);
+  return /\b(?:my|our)\s+(?:friends?|roommates?|room\s?mates?|partner|girlfriend|boyfriend|wife|husband|spouse|sisters?|brothers?|siblings?|classmates?|housemates?)\b|\b(?:me\s+and|and\s+i|we|us|each|per\s+person|apiece|between\s+us|split)\b/.test(text);
+}
+
 export function mentionsBedrooms(message: string): boolean {
   const text = normalize(message);
   return BEDS.test(text) || STUDIO.test(text) || takeBeds(takeBudget(text).rest).beds !== undefined;
@@ -204,12 +302,28 @@ export function readBedCount(message: string): SearchCriteria['beds'] | undefine
   return beds && !rest.trim() ? beds : undefined;
 }
 
+const defined = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
+
+/**
+ * An answer to "Did you mean two bedrooms?" or "How many bedrooms?", read without a model: "yes",
+ * "no", "two", "3 bedrooms", and a yes or no followed by a count ("Yes, two bedrooms", "no, 3").
+ * Empty when the message is something else.
+ */
+export function readBedsAnswer(message: string): Pick<ParsedSearch, 'answer' | 'beds'> {
+  const answer = shortAnswer(message);
+  const beds = readBedCount(message);
+  if (answer || beds) return defined({ answer, beds });
+  const lead = normalize(message).match(/^(yes|yeah|yep|yup|correct|right|no|nope|nah)\b[\s,.!:;-]*(.+)$/);
+  const count = lead && readBedCount(lead[2]);
+  if (!lead || !count) return {};
+  return { answer: /^n/.test(lead[1]) ? 'no' : 'yes', beds: count };
+}
+
 /** Rule-based interpreter for common renter phrasings; no network calls. */
 export const interpretLocally: SearchInterpreter = (message, context) => {
   if (context.bedConfirmation) {
-    const answer = shortAnswer(message);
-    const beds = readBedCount(message);
-    if (beds || answer) return { beds, answer };
+    const { answer, beds } = readBedsAnswer(message);
+    if (beds || answer) return defined({ beds, answer });
   }
 
   const text = normalize(message);
@@ -220,10 +334,12 @@ export const interpretLocally: SearchInterpreter = (message, context) => {
   const conditionalPrice = CONDITIONAL.test(text) && BELOW_AMOUNT.test(text) && !SEARCH_NOUNS.test(text.replace(new RegExp(PER_BED.source, 'g'), ' '));
   const request = notify && (DROP.test(text) || GOES_BELOW.test(text) || conditionalPrice || /\bprice[- ](?:drop\s+)?alert|\bset\s+(?:up\s+)?an?\s+(?:price\s+)?alert/.test(text));
   const interest = !notify && CONDITIONAL.test(text) && (DROP.test(text) || WERE_CHEAPER.test(text));
+  // An impossible amount ("-900", "$50") is left out rather than misread ("-900" isn't 900); the chat asks again.
+  const amounts = checkAmounts(text);
   if (request || interest) {
     const perBedAlert = PER_BED.test(text);
     const totalAlert = TOTAL.test(text);
-    const below = takeBudget(text).amount;
+    const below = amounts.invalid ? undefined : takeBudget(text).amount;
     const alert: AlertRequest = {
       kind: request ? 'request' : 'interest',
       listing: alertListing(text),
@@ -240,7 +356,9 @@ export const interpretLocally: SearchInterpreter = (message, context) => {
   // A room's price is its rent per bed.
   const perBed = roomsOnly || PER_BED.test(text);
   const total = TOTAL.test(text);
-  const budget = takeBudget(text);
+  // A range searches up to its upper limit (there's no minimum-rent filter; the chat says so).
+  const budget = amounts.invalid ? { amount: undefined, rest: takeBudget(text).rest }
+    : amounts.range ? { amount: amounts.range.max, rest: text.replace(amounts.range.text, ' ') } : takeBudget(text);
   const beds = takeBeds(budget.rest);
   const parsed: ParsedSearch = {
     area: findArea(beds.rest, context.knownAreas, HOUSING_WORDS.test(text)),

@@ -3,7 +3,8 @@ import { isPostedListing } from './alertStore';
 import { money } from './listings';
 import { listingName, listingPrice, normalizePlace } from './rentalSearch';
 import type { ListingPrice, RentBasis } from './rentalSearch';
-import type { AlertRequest, ParsedSearch } from './searchInterpreter';
+import { invalidAmountText } from './searchInterpreter';
+import type { AlertRequest, InvalidAmount, ParsedSearch } from './searchInterpreter';
 
 /**
  * The conversational part of price-drop alerts: work out which listing, what price and which basis,
@@ -19,7 +20,11 @@ export function alertAccount(user: { email?: string | null; email_confirmed_at?:
 }
 
 /** What's known so far. `below` undefined means any drop below the current listed price. */
-export interface AlertDraft { listingId?: string; below?: number; basis?: RentBasis; consented: boolean }
+export interface AlertDraft {
+  listingId?: string; below?: number; basis?: RentBasis; consented: boolean;
+  /** The renter gave an impossible price ("below $50", "below -900"): ask for one instead of watching any drop. */
+  invalid?: InvalidAmount;
+}
 
 export interface AlertPreview {
   listing: Listing;
@@ -62,8 +67,10 @@ export function previewStatus(preview: Pick<AlertPreview, 'saving' | 'email'>): 
 /** The threshold a save writes. "Any drop" uses today's listed price as the baseline; "below" is strict. */
 export const alertThreshold = (preview: Pick<AlertPreview, 'below' | 'current'>) => preview.below ?? preview.current;
 export const ALERT_OPTIONS = ['Yes, email me', 'No thanks'];
+/** Where saving alerts isn't connected (demo mode), nothing is emailed, so consent is to a preview only. */
+export const PREVIEW_OPTIONS = ['Yes, show the preview', 'No thanks'];
 export const ROOM_PRICE_OPTIONS = ['Yes, track per bed', 'No thanks'];
-const WHICH_LISTING = 'Which listing should I watch? Give its address, like “66 Sicard St”.';
+const WHICH_LISTING = 'Which listing should I watch? Give the address of a place posted on RentCheck.';
 const CHOICE_LIMIT = 5;
 
 export const amountLabel = (amount: number, basis: RentBasis) => basis === 'per_bed' ? `${money(amount)} per bed` : `${money(amount)}/month`;
@@ -105,6 +112,20 @@ function choicesFor(listings: Listing[]) {
   });
 }
 
+/**
+ * Whether RentCheck can watch a listing's price. Listings from other sites (`source`) can't be watched:
+ * their prices aren't refreshed. With saving connected, only places posted on RentCheck can be saved.
+ */
+export const canWatch = (listing: Listing, deps: Pick<AlertDeps, 'savingEnabled'>) =>
+  !listing.source && (!deps.savingEnabled || isPostedListing(listing));
+
+/** Said instead of offering an email RentCheck couldn't send. */
+export function cantWatchText(listings: Listing[]): string {
+  const subject = listings.length === 1 ? `the price of ${listingName(listings[0])}. It’s listed on another site` : 'the prices of these listings. They’re listed on other sites';
+  return `I can’t watch ${subject}, and RentCheck can only track rent changes for places posted on RentCheck. Check the listing’s source page for price changes.`;
+}
+const cantWatch = (listings: Listing[]): AlertTurn => ({ reply: { kind: 'help', text: cantWatchText(listings) } });
+
 function ask(draft: AlertDraft, asked: AlertStep, reply: AlertReply, choices?: AlertState['choices']): AlertTurn {
   return { alert: { draft, asked, reply, choices }, reply };
 }
@@ -118,8 +139,11 @@ function askListing(draft: AlertDraft, candidates: Listing[], text = WHICH_LISTI
 function advance(draft: AlertDraft, deps: AlertDeps): AlertTurn {
   const listing = deps.listings.find(item => item.id === draft.listingId);
   if (!listing) return askListing({ ...draft, listingId: undefined }, []);
+  if (!canWatch(listing, deps)) return cantWatch([listing]);
   if (!draft.consented) {
-    return ask(draft, 'consent', { kind: 'question', text: `Want me to email you if the listed rent for ${listingName(listing)} drops?`, options: ALERT_OPTIONS });
+    return deps.savingEnabled
+      ? ask(draft, 'consent', { kind: 'question', text: `Want me to email you if the listed rent for ${listingName(listing)} drops?`, options: ALERT_OPTIONS })
+      : ask(draft, 'consent', { kind: 'question', text: `Want to see a price-drop alert preview for ${listingName(listing)}? Saving alerts isn’t connected here, so nothing will be sent.`, options: PREVIEW_OPTIONS });
   }
   const price = listingPrice(listing);
   let basis = draft.basis;
@@ -140,6 +164,10 @@ function advance(draft: AlertDraft, deps: AlertDeps): AlertTurn {
     else return ask(draft, 'basis', { kind: 'question', text: `Is ${money(draft.below)} the total rent or rent per bed for ${listingName(listing)}?`, options: ['Total rent', 'Rent per bed'] });
   }
   const current = (basis === 'per_bed' ? price.perBed : price.monthly)!;
+  if (draft.invalid) {
+    return ask({ ...draft, basis, below: undefined, invalid: undefined }, 'threshold', { kind: 'question', options: [],
+      text: `${invalidAmountText(draft.invalid, 'alert')} What price should I watch for? ${listingName(listing)} is listed at ${amountLabel(current, basis)} now.` });
+  }
   // Today's price already below their number means the alert would fire at once. Exactly equal is fine.
   if (draft.below !== undefined && alertTriggers(current, draft.below)) {
     return ask({ ...draft, basis, below: undefined }, 'threshold', { kind: 'question', text: `${listingName(listing)} is already listed at ${amountLabel(current, basis)}, below ${money(draft.below)}. What lower price should I watch for?`, options: [] });
@@ -151,12 +179,14 @@ function advance(draft: AlertDraft, deps: AlertDeps): AlertTurn {
   if (email || saving === 'market') {
     return { reply: { kind: 'alert-preview', preview, text: `Here’s a preview of your price-drop alert. ${previewStatus(preview)}` } };
   }
-  const signIn = deps.account ? 'Alerts go to a verified email address, and this account doesn’t have one. Sign in with your email to choose where it goes.' : 'Sign in so I know where to email you.';
-  return ask({ ...draft, basis }, 'signIn', { kind: 'alert-preview', preview, text: `Here’s a preview of your price-drop alert. ${signIn} ${previewStatus(preview)}` });
+  // Without saving (demo mode) nothing is emailed, so the reply doesn't ask for an address to email.
+  const signIn = saving === 'off' ? '' : deps.account ? 'Alerts go to a verified email address, and this account doesn’t have one. Sign in with your email to choose where it goes. ' : `${ALERT_EMAIL_PROMPT} `;
+  return ask({ ...draft, basis }, 'signIn', { kind: 'alert-preview', preview, text: `Here’s a preview of your price-drop alert. ${signIn}${previewStatus(preview)}` });
 }
 
-export function startAlert(request: AlertRequest, deps: AlertDeps): AlertTurn {
-  const draft: AlertDraft = { consented: request.kind === 'request', below: request.below, basis: request.basis };
+/** Starts an alert. `invalid` is an impossible price the renter gave, which is asked about rather than dropped. */
+export function startAlert(request: AlertRequest, deps: AlertDeps, invalid?: InvalidAmount): AlertTurn {
+  const draft: AlertDraft = { consented: request.kind === 'request', below: invalid ? undefined : request.below, basis: request.basis, ...(invalid ? { invalid } : {}) };
   const shown = (deps.shownIds ?? []).map(id => deps.listings.find(listing => listing.id === id)).filter((listing): listing is Listing => Boolean(listing));
   let candidates = shown;
   if (request.listing) {
@@ -164,8 +194,12 @@ export function startAlert(request: AlertRequest, deps: AlertDeps): AlertTurn {
     const onScreen = candidates.filter(listing => deps.shownIds?.includes(listing.id));
     if (candidates.length > 1 && onScreen.length === 1) candidates = onScreen;
   }
-  if (candidates.length === 1) return advance({ ...draft, listingId: candidates[0].id }, deps);
-  if (candidates.length > 1) return askListing(draft, candidates);
+  // Only listings RentCheck can watch are offered; if none can be, say so instead of offering an email.
+  const watchable = candidates.filter(listing => canWatch(listing, deps));
+  if (candidates.length && !watchable.length) return cantWatch(candidates);
+  // A named listing, or the only one on screen, goes straight ahead; otherwise the renter picks.
+  if (watchable.length === 1 && (candidates.length === 1 || request.listing)) return advance({ ...draft, listingId: watchable[0].id }, deps);
+  if (watchable.length) return askListing(draft, watchable);
   return askListing(draft, [], request.listing ? `I couldn’t find a listing matching “${request.listing}”. ${WHICH_LISTING}` : WHICH_LISTING);
 }
 
@@ -181,14 +215,16 @@ export function continueAlert(alert: AlertState, parsed: ParsedSearch, message: 
   const { draft } = alert;
   switch (alert.asked) {
     case 'consent':
-      if (parsed.answer === 'yes') return advance({ ...draft, consented: true }, deps);
+      if (parsed.answer === 'yes' || bare === PREVIEW_OPTIONS[0].toLowerCase()) return advance({ ...draft, consented: true }, deps);
       return nothingElse ? repeat() : null;
     case 'listing': {
       const choice = alert.choices?.find(item => item.label.toLowerCase() === bare);
       if (choice) return advance({ ...draft, listingId: choice.id }, deps);
       const found = findListingsByReference(deps.listings, message);
-      if (found.length === 1) return advance({ ...draft, listingId: found[0].id }, deps);
-      if (found.length > 1) return askListing(draft, found);
+      const watchable = found.filter(listing => canWatch(listing, deps));
+      if (found.length && !watchable.length) return cantWatch(found);
+      if (watchable.length === 1) return advance({ ...draft, listingId: watchable[0].id }, deps);
+      if (watchable.length > 1) return askListing(draft, watchable);
       return nothingElse || parsed.answer ? repeat() : null;
     }
     case 'basis': {
@@ -216,6 +252,18 @@ export function continueAlert(alert: AlertState, parsed: ParsedSearch, message: 
       if (deps.account?.emailVerified) return advance(draft, deps);
       return nothingElse || parsed.answer ? repeat() : null;
   }
+}
+
+/**
+ * An impossible price ("$50", "-900") typed while an alert question is open: say why and ask for a
+ * price, keeping everything else the renter chose. The alert condition is never changed for them.
+ */
+export function rejectAlertAmount(alert: AlertState, invalid: InvalidAmount, deps: AlertDeps): AlertTurn {
+  const { draft } = alert;
+  const listing = deps.listings.find(item => item.id === draft.listingId);
+  if (listing && alert.asked !== 'listing') return advance({ ...draft, below: undefined, invalid }, deps);
+  return ask({ ...draft, below: undefined, invalid }, alert.asked, { kind: 'question', options: alert.reply.kind === 'question' ? alert.reply.options : [],
+    text: `${invalidAmountText(invalid, 'alert')} ${alert.reply.text}` }, alert.choices);
 }
 
 /**
@@ -255,6 +303,10 @@ export const ALERT_QUESTION_KINDS = {
  *    or a draft never tied to a sign-in, such as an old v1 draft) deletes it.
  * 3. Only a draft claimed by the account signed in now is restored, and it comes back as a preview:
  *    saving it still takes the renter's own click.
+ * Google sign-in can't be tied to an email in advance (the renter picks the account on Google's page),
+ * so `bindAlertDraftForGoogle` ties the draft to a random one-time value kept in this tab's
+ * sessionStorage, which survives the redirect to Google and back but no other tab or browser has.
+ * The account that comes back in that tab, with a verified email, claims it.
  */
 export const ALERT_DRAFT_KEY = 'rentcheck.alertDraft.v2';
 /** Drafts from before sign-in binding; they can't be tied to anyone, so they're discarded. */
@@ -263,10 +315,19 @@ export const LEGACY_ALERT_DRAFT_KEY = 'rentcheck.alertDraft.v1';
 export const ALERT_DRAFT_TTL_MS = 60 * 60 * 1000;
 /** Shown in the conversation when an alert waiting for sign-in can't be finished for the account that signed in. */
 export const ALERT_DRAFT_DISCARDED = 'I couldn’t finish the price-drop alert that was waiting for sign-in. Ask again and I’ll set one up for this account.';
+/** Shown when the renter signs in after the hour a draft is kept. */
+export const ALERT_DRAFT_EXPIRED = 'The price-drop alert you started before signing in has expired, so it isn’t set. Ask again and I’ll set it up.';
+/** At the sign-in step, for a guest: the email goes straight into the chat. */
+export const ALERT_EMAIL_PROMPT = 'To save it, type your email and I’ll send a link to confirm it’s yours, or sign in with Google.';
+export const alertLinkSentText = (email: string) => `I sent a link to ${email}. Open it in this browser within an hour to confirm your email, and I’ll bring this alert back for you to save. Nothing is saved until you do.`;
+/** The tab's one-time value for a Google sign-in started from an alert (sessionStorage). */
+export const GOOGLE_DRAFT_NONCE_KEY = 'rentcheck.alertDraft.google';
 export interface StoredAlertDraft {
   listingId: string; basis: RentBasis; below?: number; expires: number;
   /** The email the sign-in link was sent to, as a salted hash. */
   signIn?: { salt: string; digest: string };
+  /** A Google sign-in started from the alert: a salted hash of a one-time value kept in that tab. */
+  google?: { salt: string; digest: string };
   /** The account that signed in with that email. */
   claimedBy?: string;
 }
@@ -276,6 +337,10 @@ type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export function browserStorage(): DraftStorage | null {
   try { return typeof window !== 'undefined' ? window.localStorage : null; } catch { return null; }
+}
+/** This tab's sessionStorage, which keeps the Google one-time value. */
+export function browserSessionStorage(): DraftStorage | null {
+  try { return typeof window !== 'undefined' ? window.sessionStorage : null; } catch { return null; }
 }
 
 function writeDraft(storage: DraftStorage | null, draft: StoredAlertDraft): boolean {
@@ -293,6 +358,7 @@ export function saveAlertDraft(storage: DraftStorage | null, alert: AlertState |
   const stored: StoredAlertDraft = { listingId: draft.listingId, basis: draft.basis, expires: same ? kept.expires : now + ALERT_DRAFT_TTL_MS };
   if (draft.below !== undefined) stored.below = draft.below;
   if (same && kept.signIn) stored.signIn = kept.signIn;
+  if (same && kept.google) stored.google = kept.google;
   return writeDraft(storage, stored);
 }
 
@@ -304,43 +370,95 @@ const SALT = /^[0-9a-f]{32}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const ACCOUNT_ID = /^[A-Za-z0-9-]{1,64}$/;
 
-/** Reads the stored draft if it is valid and unexpired. Expired, malformed and legacy drafts are removed. */
-function peekAlertDraft(storage: DraftStorage | null, now = Date.now()): StoredAlertDraft | null {
+const validBinding = (value: unknown) => {
+  const binding = value as { salt?: unknown; digest?: unknown } | null;
+  return typeof binding === 'object' && binding !== null && Object.keys(binding).length === 2
+    && typeof binding.salt === 'string' && SALT.test(binding.salt) && typeof binding.digest === 'string' && DIGEST.test(binding.digest);
+};
+
+/**
+ * The stored draft, if well formed. `expired` marks a well-formed draft whose hour is up. Malformed and
+ * legacy drafts are removed; so are expired ones, after they've been reported once.
+ */
+function inspectAlertDraft(storage: DraftStorage | null, now = Date.now()): { draft: StoredAlertDraft | null; expired: boolean } {
   let raw: string | null = null;
   try {
     if (storage?.getItem(LEGACY_ALERT_DRAFT_KEY) != null) storage.removeItem(LEGACY_ALERT_DRAFT_KEY);
     raw = storage?.getItem(ALERT_DRAFT_KEY) ?? null;
-  } catch { return null; }
-  if (!raw) return null;
+  } catch { return { draft: null, expired: false }; }
+  if (!raw) return { draft: null, expired: false };
   let value: Partial<Record<keyof StoredAlertDraft, unknown>> | null = null;
   try { value = JSON.parse(raw); } catch { /* malformed */ }
-  const { listingId, basis, below, expires, signIn, claimedBy } = value ?? {};
-  const binding = signIn as { salt?: unknown; digest?: unknown } | undefined;
+  const { listingId, basis, below, expires, signIn, google, claimedBy } = value ?? {};
   const valid = typeof value === 'object' && value !== null && !Array.isArray(value)
-    && Object.keys(value).every(key => ['listingId', 'basis', 'below', 'expires', 'signIn', 'claimedBy'].includes(key))
+    && Object.keys(value).every(key => ['listingId', 'basis', 'below', 'expires', 'signIn', 'google', 'claimedBy'].includes(key))
     && typeof listingId === 'string' && (basis === 'total' || basis === 'per_bed')
     && (below === undefined || (typeof below === 'number' && below >= 100 && below <= 100000))
-    && typeof expires === 'number' && expires > now && expires <= now + ALERT_DRAFT_TTL_MS
-    && (signIn === undefined || (typeof binding === 'object' && binding !== null && Object.keys(binding).length === 2
-      && typeof binding.salt === 'string' && SALT.test(binding.salt) && typeof binding.digest === 'string' && DIGEST.test(binding.digest)))
-    && (claimedBy === undefined || (typeof claimedBy === 'string' && ACCOUNT_ID.test(claimedBy) && signIn === undefined));
-  if (!valid) { clearAlertDraft(storage); return null; }
-  return {
+    && typeof expires === 'number' && expires <= now + ALERT_DRAFT_TTL_MS
+    && (signIn === undefined || validBinding(signIn)) && (google === undefined || validBinding(google))
+    && (claimedBy === undefined || (typeof claimedBy === 'string' && ACCOUNT_ID.test(claimedBy) && signIn === undefined && google === undefined));
+  if (!valid) { clearAlertDraft(storage); return { draft: null, expired: false }; }
+  const binding = (item: unknown) => ({ salt: (item as { salt: string }).salt, digest: (item as { digest: string }).digest });
+  const draft: StoredAlertDraft = {
     listingId, basis, expires, ...(below !== undefined ? { below: below as number } : {}),
-    ...(binding ? { signIn: { salt: binding.salt as string, digest: binding.digest as string } } : {}),
+    ...(signIn ? { signIn: binding(signIn) } : {}), ...(google ? { google: binding(google) } : {}),
     ...(claimedBy !== undefined ? { claimedBy: claimedBy as string } : {}),
   };
+  if (expires > now) return { draft, expired: false };
+  clearAlertDraft(storage);
+  return { draft, expired: true };
+}
+
+/** Reads the stored draft if it is valid and unexpired. Expired, malformed and legacy drafts are removed. */
+function peekAlertDraft(storage: DraftStorage | null, now = Date.now()): StoredAlertDraft | null {
+  const { draft, expired } = inspectAlertDraft(storage, now);
+  return expired ? null : draft;
+}
+
+/** Whether an alert started here is waiting for someone to sign in (for "your alert is still waiting"). */
+export function hasWaitingAlertDraft(storage: DraftStorage | null, now = Date.now()): boolean {
+  const draft = peekAlertDraft(storage, now);
+  return Boolean(draft && !draft.claimedBy);
 }
 
 const toHex = (bytes: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
 
 /** Salted SHA-256 of a normalized email. Null where Web Crypto isn't available (insecure pages). */
 async function emailDigest(salt: string, email: string): Promise<string | null> {
+  return sha256(`rentcheck.alertDraft:${salt}:${email.trim().toLowerCase()}`);
+}
+async function googleDigest(salt: string, nonce: string): Promise<string | null> {
+  return sha256(`rentcheck.alertDraft:${salt}:google:${nonce}`);
+}
+async function sha256(text: string): Promise<string | null> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) return null;
-  try {
-    return toHex(await subtle.digest('SHA-256', new TextEncoder().encode(`rentcheck.alertDraft:${salt}:${email.trim().toLowerCase()}`)));
-  } catch { return null; }
+  try { return toHex(await subtle.digest('SHA-256', new TextEncoder().encode(text))); } catch { return null; }
+}
+const NONCE = /^[0-9a-f]{64}$/;
+
+/**
+ * A Google sign-in is starting from the alert's sign-in dialog: tie the waiting draft to a new
+ * one-time value kept in this tab. A draft already tied to an email keeps that too, so either way of
+ * signing in finishes it for the person who started it.
+ */
+export async function bindAlertDraftForGoogle(storage: DraftStorage | null, session: DraftStorage | null, now = Date.now()): Promise<'bound' | 'none'> {
+  const stored = peekAlertDraft(storage, now);
+  if (!stored || stored.claimedBy || !session) return 'none';
+  const salt = toHex(globalThis.crypto.getRandomValues(new Uint8Array(16)));
+  const nonce = toHex(globalThis.crypto.getRandomValues(new Uint8Array(32)));
+  const digest = await googleDigest(salt, nonce);
+  const current = peekAlertDraft(storage, now);
+  if (!digest || !current || current.claimedBy || current.listingId !== stored.listingId || current.expires !== stored.expires) return 'none';
+  try { session.setItem(GOOGLE_DRAFT_NONCE_KEY, nonce); } catch { return 'none'; }
+  return writeDraft(storage, { ...current, google: { salt, digest } }) ? 'bound' : 'none';
+}
+
+/** Whether this tab holds the one-time value the draft's Google binding was made with. Used once. */
+async function googleMatches(binding: StoredAlertDraft['google'], session: DraftStorage | null): Promise<boolean> {
+  let nonce: string | null = null;
+  try { nonce = session?.getItem(GOOGLE_DRAFT_NONCE_KEY) ?? null; session?.removeItem(GOOGLE_DRAFT_NONCE_KEY); } catch { return false; }
+  return Boolean(binding && nonce && NONCE.test(nonce) && await googleDigest(binding.salt, nonce) === binding.digest);
 }
 
 /**
@@ -367,20 +485,25 @@ export async function bindAlertDraft(storage: DraftStorage | null, email: string
  * After a verified sign-in: is the waiting draft this account's? 'mine' marks it claimed by `owner.id`
  * (and drops the email hash); 'discarded' means it was someone else's or couldn't be tied to anyone.
  */
-export async function claimAlertDraft(storage: DraftStorage | null, owner: { id: string; email: string }, now = Date.now()): Promise<'mine' | 'discarded' | 'none'> {
-  const stored = peekAlertDraft(storage, now);
+export async function claimAlertDraft(storage: DraftStorage | null, owner: { id: string; email: string }, now = Date.now(), session: DraftStorage | null = browserSessionStorage()): Promise<'mine' | 'discarded' | 'expired' | 'none'> {
+  const { draft: stored, expired } = inspectAlertDraft(storage, now);
   if (!stored) return 'none';
-  if (stored.claimedBy) {
+  if (stored.claimedBy && !expired) {
     if (stored.claimedBy === owner.id) return 'mine';
     clearAlertDraft(storage);
     return 'discarded';
   }
-  const matches = stored.signIn && ACCOUNT_ID.test(owner.id) && await emailDigest(stored.signIn.salt, owner.email) === stored.signIn.digest;
+  const byEmail = Boolean(stored.signIn) && ACCOUNT_ID.test(owner.id) && await emailDigest(stored.signIn!.salt, owner.email) === stored.signIn!.digest;
+  const byGoogle = !byEmail && ACCOUNT_ID.test(owner.id) && await googleMatches(stored.google, session);
+  // This account's draft, but its hour is up (already removed): say so rather than drop it silently.
+  // Anyone else signing in later on this browser hears nothing about it.
+  if (expired) return stored.claimedBy === owner.id || byEmail || byGoogle ? 'expired' : 'none';
   const current = peekAlertDraft(storage, now);
   if (!current || current.listingId !== stored.listingId || current.expires !== stored.expires) return current?.claimedBy === owner.id ? 'mine' : 'none';
   if (current.claimedBy) return current.claimedBy === owner.id ? 'mine' : (clearAlertDraft(storage), 'discarded');
-  if (!matches || current.signIn?.digest !== stored.signIn?.digest) { clearAlertDraft(storage); return 'discarded'; }
-  const { signIn: _signIn, ...rest } = current;
+  const unchanged = byEmail ? current.signIn?.digest === stored.signIn?.digest : current.google?.digest === stored.google?.digest;
+  if (!(byEmail || byGoogle) || !unchanged) { clearAlertDraft(storage); return 'discarded'; }
+  const { signIn: _signIn, google: _google, ...rest } = current;
   return writeDraft(storage, { ...rest, claimedBy: owner.id }) ? 'mine' : 'none';
 }
 

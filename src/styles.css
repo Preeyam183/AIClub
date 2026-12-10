@@ -357,6 +357,12 @@
   }
 }
 
+/* The map's own layers (Leaflet panes and the pins, chips and controls over them, z-index 400-1000)
+   stay inside the map, so the chat bubble and panel open above it on small screens. */
+.map-view {
+  isolation: isolate;
+}
+
 /* Ask RentCheck bubble: the rental search chat, bottom right (reuses the assistant styles) */
 .ask-rentcheck[hidden],
 .ask-rentcheck-panel[hidden] {
@@ -600,6 +606,22 @@
   min-height: 40px;
 }
 
+.search-chat-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.search-chat-links a {
+  color: var(--green);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .alert-preview-manage {
   font-size: 13px;
 }
@@ -711,3 +733,61 @@
 @media(max-width:800px){.price-check-stats{grid-template-columns:1fr}.source-cover.large .source-cover-place{font-size:32px}.tier-row{padding:18px}.tier-table thead{display:none}.tier-table,.tier-table tbody,.tier-table tr,.tier-table td{display:block;width:100%}.tier-table tr{padding:10px 0;border-bottom:1px solid #f0f2ea}.tier-table td{border:0;padding:3px 0}.tier-table .num{text-align:left}.tier-table .num:before{content:'Listings: '}.tier-count{display:none}}
 .results-heading .tier-legend-link{display:inline-flex;align-items:center;gap:4px;margin-left:12px}
 .tier-table td strong{display:block;font-weight:500}.tier-table td small{display:block;font-size:10px;color:#9aa18f;font-weight:400;margin-top:2px}
+
+/* Sign-in dialog. theme.css loads later and gives every .icon-button position: relative and every
+   .field input 12px side padding, which (at equal specificity) beat the close button's absolute
+   position and the email field's room for its icon. These selectors are more specific, so they hold
+   whatever the load order, and they only reach the sign-in dialog. */
+.auth-modal .modal-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+}
+.auth-modal .input-icon > svg {
+  top: 50%;
+  left: 13px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.auth-modal .input-icon > input {
+  padding-left: 40px;
+}
+/* One rhythm for the log-in and sign-up forms: 12px between the field and its button, a centred "or"
+   rule, then the Google button and the switch link. */
+.auth-modal form .button { margin-top: 12px; }
+.auth-modal .auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 15px 0;
+  text-align: center;
+  line-height: 1;
+}
+.auth-modal .auth-divider::before,
+.auth-modal .auth-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+/* Sign in with Google, per Google's branding guidelines (light theme): white fill, #747775 1px stroke,
+   #1F1F1F Google Sans Medium 14/20, the unaltered colour "G" at 20px, 12px padding and 10px before the
+   text. The height and corner radius follow the dialog's other buttons. `.button.google-button` outranks
+   theme.css's `.button.secondary`, which loads later. */
+.auth-modal .button.google-button {
+  margin-top: 0;
+  gap: 10px;
+  padding: 0 12px;
+  background: #fff;
+  border: 1px solid #747775;
+  color: #1f1f1f;
+  font-family: 'Google Sans', var(--sans);
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: .25px;
+  box-shadow: none;
+}
+.auth-modal .button.google-button:hover:not(:disabled) { background: #f7f8f8; border-color: #747775; }
+.auth-modal .button.google-button > img { width: 20px; height: 20px; object-fit: contain; flex: none; }
+.auth-modal .button.google-button:disabled { background: #ffffff61; border-color: #1f1f1f1f; color: #1f1f1f61; }
+.auth-modal .button.google-button:disabled > img { opacity: .38; }

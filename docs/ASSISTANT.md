@@ -4,7 +4,7 @@ Signed-in renters can ask about any published RentCheck listing. The `assistant`
 
 The viewer extracts room floor footprints and furniture bounding boxes from labelled tours. Only measurements from tours marked as metric are included with the question. Load the tour before asking about a room. Measurements are estimates, and furniture fit still depends on clearance, doorways, and the usable space.
 
-**Ask RentCheck** on Browse sends each typed turn and quick reply to the `rental-search` Edge Function. Gemini interprets the request. RentCheck applies the returned filters to the catalog and computes the match count, prices, and links. Price alerts still require the renter to review and save the alert.
+**Ask RentCheck** is on every renter and lister page except the admin portal and the listing forms. Questions about RentCheck, accounts, listing, safety and a particular listing are answered by built-in rules and never sent to Gemini, and neither is any message containing an email address. For signed-in renters, search turns and quick replies go to the `rental-search` Edge Function, and Gemini interprets the request; guests and the demo use the built-in rules for search. RentCheck applies the filters to the catalog and computes the match count, prices, and links. Price alerts still require the renter to review and save the alert.
 
 Both functions require `GEMINI_API_KEY` on the hosted Supabase project and enforce the shared request quota before calling Gemini. `RENTCHECK_GEMINI_MODEL` overrides the default. The frontend uses the project's public Supabase configuration. Signed-in renters can also ask Gemini about the sample tour. Its answers use the illustrative model measurements. The sample tour can still be explored in demo mode.
 

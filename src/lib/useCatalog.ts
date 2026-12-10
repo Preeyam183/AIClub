@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { demoCatalog, fetchImportedCatalog } from './catalog';
 import type { ImportedListing } from './catalog';
 import { isDemo } from './supabase';
@@ -24,5 +24,8 @@ export function useCatalog(enabled = true) {
     return () => controller.abort();
   }, [enabled, request]);
 
-  return { rows, loading, error, retry: () => setRequest(value => value + 1) };
+  // The same object until something changes: Layout passes it to every page through <Outlet context>, so a
+  // new one each render would re-render the page (and all its cards) whenever Layout does, e.g. opening sign-in.
+  const retry = useCallback(() => setRequest(value => value + 1), []);
+  return useMemo(() => ({ rows, loading, error, retry }), [rows, loading, error, retry]);
 }

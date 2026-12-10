@@ -15,6 +15,7 @@ export const MIGRATIONS = [
   '202612050001_normalized_catalog.sql',
   '202612100001_rentcheck_admin.sql',
   '20261210054802_rentcheck_alert_worker_role.sql',
+  '20261210063820_rentcheck_alerts_require_verified_email.sql',
 ];
 
 export async function createLocalDb() {

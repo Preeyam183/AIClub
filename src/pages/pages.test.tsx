@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function render(path: string) {
-  return renderToString(<MemoryRouter initialEntries={[path]}><AppProvider><Routes><Route element={<Layout />}><Route index element={<BrowsePage />} /><Route path="check" element={<PriceCheckPage />} /><Route path="listings/new" element={<ListingFormPage />} /><Route path="listings/imported/:source/:sourceId" element={<ImportedListingPage />} /><Route path="listings/:id" element={<ListingPage />} /><Route path="listings/:id/edit" element={<ListingFormPage />} /><Route path="my-listings" element={<MyListingsPage />} /><Route path="saved" element={<SavedPage />} /></Route></Routes></AppProvider></MemoryRouter>);
+  return renderToString(<MemoryRouter initialEntries={[path]}><AppProvider><Routes><Route element={<Layout />}><Route index element={<BrowsePage />} /><Route path="check" element={<PriceCheckPage />} /><Route path="listings/new" element={<ListingFormPage />} /><Route path="listings/imported/:source/:sourceId" element={<ImportedListingPage />} /><Route path="listings/:id" element={<ListingPage />} /><Route path="listings/:id/edit" element={<ListingFormPage />} /><Route path="my-listings" element={<MyListingsPage />} /><Route path="saved" element={<SavedPage />} />{/* Placeholders: only the path matters to the layout. */}<Route path="sources" element={<p />} /><Route path="sample-tour" element={<p />} /><Route path="admin" element={<p />} /></Route></Routes></AppProvider></MemoryRouter>);
 }
 function signIn() { localStorage.setItem('rentcheck-user-v1', JSON.stringify({ id: DEMO_USER_ID, email: 'you@example.com' })); }
 
@@ -59,9 +59,13 @@ describe('page rendering', () => {
     expect(html).not.toContain('role="dialog"');
     expect(html).not.toContain(EXAMPLES[0]);
   });
-  it('hides the bubble on other pages', () => {
-    expect(render('/listings/maple-loft')).toMatch(/<div class="ask-rentcheck" hidden="">/);
-    expect(render('/')).toMatch(/<div class="ask-rentcheck">/);
+  it('shows the one chat bubble on renter and lister pages, and hides it on the admin portal and listing forms', () => {
+    for (const path of ['/', '/listings/maple-loft', '/check', '/saved', '/my-listings', '/sources', '/sample-tour']) {
+      const html = render(path);
+      expect(html, path).toMatch(/<div class="ask-rentcheck">/);
+      expect(html.match(/class="ask-rentcheck"/g), path).toHaveLength(1);
+    }
+    for (const path of ['/admin', '/listings/new', '/listings/maple-loft/edit']) expect(render(path), path).toMatch(/<div class="ask-rentcheck" hidden="">/);
   });
   it('shows a price-drop alert preview that is clearly not set', () => {
     const listing = marketFixtures.find(item => item.id === 'nb-och-66-sicard')!;
@@ -74,10 +78,10 @@ describe('page rendering', () => {
     expect(signedIn).toContain('the listed rent drops below $1,100 per bed');
     expect(signedIn).toContain('renter.one@example.edu');
     expect(signedIn).toContain('Not set: saving alerts isn’t connected yet.');
-    expect(signedIn).not.toContain('>Sign in</button>');
+    expect(signedIn).not.toContain('>Sign in or sign up</button>');
     const signedOut = card(null, () => undefined);
     expect(signedOut).toContain('Your verified email, after you sign in');
-    expect(signedOut).toContain('>Sign in</button>');
+    expect(signedOut).toContain('>Sign in or sign up</button>'); // the dialog offers both journeys
   });
   describe('saving a price-drop alert', () => {
     const posted = { ...demoListings[0], id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', title: 'Sunny apartment', price: 2000, beds: 3 };

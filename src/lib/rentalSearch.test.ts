@@ -54,9 +54,15 @@ describe('rental search chat', () => {
   });
 
   it('says no listings match when nothing does', async () => {
+    const { replies: [reply] } = await converse('Studio near College Ave under $100');
+    expect(reply).toMatchObject({ kind: 'results', total: 0, matches: [] });
+    expect(reply.text).toMatch(/^No listings match studios near College Ave, under \$100 total rent\./);
+  });
+
+  it('says what RentCheck covers when the place has no listings at all, instead of suggesting a nearby area', async () => {
     const { replies: [reply] } = await converse('Studio in Seattle under $900');
     expect(reply).toMatchObject({ kind: 'results', total: 0, matches: [] });
-    expect(reply.text).toMatch(/^No listings match studios near Seattle, up to \$900 total rent\./);
+    expect(reply.text).toBe('I don’t have any listings in Seattle. RentCheck covers New Brunswick and the area around the Rutgers–New Brunswick campuses (College Ave, Busch, Livingston and Cook/Douglass).');
   });
 
   it('asks whether a budget is total rent or per bed when it matters', async () => {
@@ -181,7 +187,8 @@ describe('unclear messages', () => {
     expect(replies[2].text).toBe(CHANGE_OR_SKIP_QUESTION);
   });
 
-  it.each(['is it safe at night?', 'tell me a joke', 'what is going on in the world', 'thanks!', 'no'])('answers unrelated input “%s” with an example', async message => {
+  // Changed for the public chatbot: “tell me a joke” is now recognised as off-topic and says so (see chatAssistant.test.ts).
+  it.each(['is it safe at night?', 'what is going on in the world', 'thanks!', 'no'])('answers unrelated input “%s” with an example', async message => {
     const { replies: [reply] } = await converse(message);
     expect(reply).toEqual({ kind: 'help', text: HELP });
     expect(HELP).toMatch(/Try “.+”/);

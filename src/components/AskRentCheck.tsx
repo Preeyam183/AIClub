@@ -6,17 +6,35 @@ import { RentalSearchChat } from './RentalSearchChat';
 import { ChatSession } from '../lib/chatSession';
 import { isDemo } from '../lib/supabase';
 import { rentalSearchInterpreter } from '../lib/rentalSearchApi';
+import { interpretLocally } from '../lib/searchInterpreter';
 import { alertDraftReady, browserStorage } from '../lib/priceAlerts';
 import type { AlertAccount, AlertPreview, ListingsStatus } from '../lib/priceAlerts';
+import type { EmailLinkResult } from '../lib/auth';
+
+/**
+ * What this deployment has switched on, for the chat's answers about RentCheck. Price-drop emails are
+ * only promised once VITE_ALERT_EMAILS_ENABLED=true, set when the alert worker is deployed and scheduled.
+ */
+const FEATURES = { demo: isDemo, aiSearch: !isDemo, alertEmails: import.meta.env.VITE_ALERT_EMAILS_ENABLED === 'true' };
 
 /**
  * Bottom-right "Ask RentCheck" bubble. It starts closed and renders no chat until first opened;
  * after that the chat stays mounted (hidden while closed) so the conversation is kept.
- * `visible` hides the bubble on pages other than Browse without losing the conversation.
+ * `visible` hides the bubble (on the admin portal and listing forms) without losing the conversation.
+ * Signed-in renters' searches are read by Gemini through `rental-search`; guests and the demo use the
+ * built-in rules, so the chat, its answers and alert sign-up work for everyone.
  */
-export function AskRentCheck({ listings, listingsStatus = 'ready', visible = true, accountId = null, account = null, onSignIn, onSaveAlert }: {
+export function AskRentCheck({ listings, listingsStatus = 'ready', visible = true, accountId = null, account = null, onSignIn, onLogIn, onOpen, pageListingId = null, onSaveAlert, requestEmailLink }: {
   listings: Listing[]; listingsStatus?: ListingsStatus; visible?: boolean; accountId?: string | null; account?: AlertAccount | null; onSignIn?: () => void;
+  /** Called when the chat is first opened (the page then loads the full catalog for it). */
+  onOpen?: () => void;
+  /** Opens log-in, offered to guests for Gemini search. */
+  onLogIn?: () => void;
+  /** The listing open on the page, so "is it furnished?" means that one. */
+  pageListingId?: string | null;
   onSaveAlert?: (preview: AlertPreview) => Promise<unknown>;
+  /** Emails a sign-in link to an address a guest typed at the alert's sign-in step (creating the account if needed). */
+  requestEmailLink?: (email: string) => Promise<EmailLinkResult>;
 }) {
   const [open, setOpen] = useState(false);
   const [started, setStarted] = useState(false);
@@ -26,7 +44,7 @@ export function AskRentCheck({ listings, listingsStatus = 'ready', visible = tru
   const panelId = useId();
   // The conversation outlives the panel and page changes; it ends when the renter signs out or
   // another account signs in (see ChatSession.update).
-  const context = { listings, listingsStatus, accountId, account, interpret: rentalSearchInterpreter, onSaveAlert };
+  const context = { listings, listingsStatus, accountId, account, interpret: accountId && !isDemo ? rentalSearchInterpreter : interpretLocally, onSaveAlert, requestEmailLink, features: FEATURES, pageListingId };
   const [session] = useState(() => new ChatSession(context));
   useLayoutEffect(() => {
     if (session.update(context) === 'reset') setOpen(false);
@@ -49,12 +67,12 @@ export function AskRentCheck({ listings, listingsStatus = 'ready', visible = tru
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  function show() { setStarted(true); setOpen(true); }
+  function show() { setStarted(true); setOpen(true); onOpen?.(); }
 
   // Back from an email sign-in link with an alert draft waiting: once its listing has loaded (or a
   // successful load shows it's gone), open the chat so it can show the preview or explain.
   useEffect(() => {
-    if (visible && !started && alertDraftReady(browserStorage(), { listings, account }, listingsStatus, accountId)) show();
+    if (visible && !started && (alertDraftReady(browserStorage(), { listings, account }, listingsStatus, accountId) || session.needsAttention())) show();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, accountId, account?.emailVerified, listings, listingsStatus, claimVersion]);
   function close() { restoreFocus.current = true; setOpen(false); }
@@ -65,7 +83,7 @@ export function AskRentCheck({ listings, listingsStatus = 'ready', visible = tru
   // One element tree whether or not it's visible, so hiding it never remounts the chat.
   return <div className={`ask-rentcheck${open ? ' is-open' : ''}`} onKeyDown={onKeyDown} hidden={!visible}>
     {started && <div ref={panel} id={panelId} className="ask-rentcheck-panel" role="dialog" aria-modal="false" aria-labelledby={headingId} tabIndex={-1} hidden={!open}>
-      <RentalSearchChat session={session} listings={listings} listingsStatus={listingsStatus} headingId={headingId} onClose={close} access={isDemo ? 'demo' : accountId ? 'ready' : 'sign-in'} accountId={accountId} account={account} onSignIn={onSignIn} onAlertRestored={() => setOpen(true)} />
+      <RentalSearchChat session={session} listings={listings} listingsStatus={listingsStatus} headingId={headingId} onClose={close} access={isDemo ? 'demo' : accountId ? 'ready' : 'sign-in'} onLogIn={onLogIn} accountId={accountId} account={account} onSignIn={onSignIn} onAlertRestored={() => setOpen(true)} />
     </div>}
     <button ref={launcher} type="button" className="ask-rentcheck-launcher" aria-expanded={open} aria-controls={started ? panelId : undefined} onClick={() => open ? close() : show()}>
       {open ? <X size={20} aria-hidden="true" /> : <MessageCircle size={20} aria-hidden="true" />}
